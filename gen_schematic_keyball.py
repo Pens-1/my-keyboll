@@ -50,9 +50,7 @@ J2_PX          = J2_BW + J2_PL
 J2_Y0, J2_STEP = 1.27,  2.54
 
 # Capacitors (vertical, VCC top / GND bottom)
-C_BH = 1.016    # body half-height
-C_PL = 1.524    # pin length
-C_PY = C_BH + C_PL   # 2.54 mm centre-to-pin-tip
+C_PY = 3.81     # Device:C pin-tip distance from centre (pin1 at +C_PY, pin2 at -C_PY)
 C1_X, C1_Y = 362.0, 118.0
 C2_X, C2_Y = 382.0, 118.0
 
@@ -118,6 +116,15 @@ def no_connect(x, y):
 def junction(x, y):
     return f'  (junction (at {x:.4f} {y:.4f}) (diameter 0) (color 0 0 0 0) (uuid "{uid()}"))\n'
 
+def pwr_flag(x, y, flg_id, rot=0):
+    return (f'  (symbol (lib_id "power:PWR_FLAG") (at {x:.4f} {y:.4f} {rot}) (unit 1)\n'
+            f'    (in_bom yes) (on_board yes) (dnp no) (uuid "{uid()}")\n'
+            f'    (property "Reference" "{flg_id}" (at {x:.4f} {y:.4f} {rot})\n'
+            f'      (effects (font (size 1.27 1.27)) (hide yes)))\n'
+            f'    (property "Value" "PWR_FLAG" (at {x:.4f} {y:.4f} {rot})\n'
+            f'      (effects (font (size 1.27 1.27))))\n'
+            f'  )\n')
+
 def power_sym(x, y, value, pwr_id, rot=0):
     return (f'  (symbol (lib_id "power:{value}") (at {x:.4f} {y:.4f} {rot}) (unit 1)\n'
             f'    (in_bom yes) (on_board yes) (dnp no) (uuid "{uid()}")\n'
@@ -143,7 +150,7 @@ def lib_supermini():
         (8,  "COL5/P0.24",   "bidirectional"),
         (9,  "ROW0/P1.00",   "bidirectional"),
         (10, "ROW1/P0.11",   "bidirectional"),
-        (11, "MOTION/P1.04", "output"),
+        (11, "MOTION/P1.04", "input"),
         (12, "NCS/P1.06",    "output"),
     ]
     right_pins = [
@@ -306,9 +313,9 @@ def lib_capacitor():
     L.append('    (symbol "C_100nF"\n')
     L.append('      (in_bom yes) (on_board yes)\n')
     L.append('      (property "Reference" "C" (at 1.905 0.508 0)\n'
-             '        (effects (font (size 1.27 1.27)) (hjustify left)))\n')
+             '        (effects (font (size 1.27 1.27)) (justify left)))\n')
     L.append('      (property "Value" "100nF" (at 1.905 -0.508 0)\n'
-             '        (effects (font (size 1.27 1.27)) (hjustify left)))\n')
+             '        (effects (font (size 1.27 1.27)) (justify left)))\n')
     L.append('      (property "Footprint" "Capacitor_SMD:C_0402_1005Metric" (at 0 0 0)\n'
              '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
     L.append('      (symbol "C_100nF_0_1"\n')
@@ -364,6 +371,24 @@ def lib_power_vcc():
         (polyline (pts (xy -0.762 0.508) (xy 0 1.778) (xy 0.762 0.508))
           (stroke (width 0)) (fill (type none)))
         (polyline (pts (xy 0 0) (xy 0 1.016))
+          (stroke (width 0)) (fill (type none))))
+    )
+"""
+
+def lib_pwr_flag():
+    return """    (symbol "power:PWR_FLAG"
+      (power) (pin_names (offset 0)) (in_bom yes) (on_board yes)
+      (property "Reference" "#FLG" (at 0 1.905 0)
+        (effects (font (size 1.27 1.27)) (hide yes)))
+      (property "Value" "PWR_FLAG" (at 0 3.429 0)
+        (effects (font (size 1.27 1.27))))
+      (symbol "PWR_FLAG_0_0"
+        (pin power_out line (at 0 0 90) (length 0)
+          (name "pwr" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27))))))
+      (symbol "PWR_FLAG_1_0"
+        (polyline (pts (xy 0 0) (xy 0 1.27) (xy -1.016 1.905)
+                       (xy 0 2.54) (xy 1.016 1.905) (xy 0 1.27))
           (stroke (width 0)) (fill (type none))))
     )
 """
@@ -426,12 +451,10 @@ def generate():
     P.append(lib_supermini())
     P.append(lib_pmw3610())
     P.append(lib_battery())
-    P.append(lib_sw_push())
-    P.append(lib_diode())
-    P.append(lib_capacitor())
     P.append(lib_mounting_hole())
     P.append(lib_power_vcc())
     P.append(lib_power_gnd())
+    P.append(lib_pwr_flag())
     P.append("  )\n\n")
 
     # ── U1: SuperMini nRF52840 ────────────────────────────────────────────────
@@ -451,9 +474,9 @@ def generate():
                   footprint="Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical"))
 
     # ── C1, C2: decoupling capacitors ────────────────────────────────────────
-    P.append(inst("C_100nF", "C1", "100nF", C1_X, C1_Y, ref_dy=-0.5, val_dy=0.5,
+    P.append(inst("Device:C", "C1", "100nF", C1_X, C1_Y, ref_dy=-0.5, val_dy=0.5,
                   footprint="Capacitor_SMD:C_0402_1005Metric"))
-    P.append(inst("C_100nF", "C2", "100nF", C2_X, C2_Y, ref_dy=-0.5, val_dy=0.5,
+    P.append(inst("Device:C", "C2", "100nF", C2_X, C2_Y, ref_dy=-0.5, val_dy=0.5,
                   footprint="Capacitor_SMD:C_0402_1005Metric"))
 
     # ── MH1, MH2: mounting holes ──────────────────────────────────────────────
@@ -464,6 +487,8 @@ def generate():
                   MH2_X, MH2_Y, ref_dy=-4.0, val_dy=4.0,
                   footprint="MountingHole:MountingHole_2mm_M2"))
 
+    SL = 5.08   # stub wire length
+
     # ── SW1-SW22 and D1-D22 ──────────────────────────────────────────────────
     pwr_idx = 10
     for row, col, sn, dn in MATRIX:
@@ -472,29 +497,28 @@ def generate():
         sw_ref = f"SW{sn}"
         d_ref  = f"D{dn}"
 
-        # Switch instance
-        P.append(inst("SW_Push", sw_ref, "SW_Push", cx, cy,
+        # Switch instance (system library)
+        P.append(inst("Switch:SW_Push", sw_ref, "SW_Push", cx, cy,
                       ref_dy=-2.0, val_dy=2.0,
                       footprint="MX_Alps_Hybrid:MX-1U-NoLED"))
 
-        # Diode instance (rotation=0, horizontal)
-        P.append(inst("D_1N4148", d_ref, "1N4148", dx, dy,
+        # Diode instance (system library Device:D_Small, pins at ±2.54)
+        P.append(inst("Device:D_Small", d_ref, "1N4148", dx, dy,
                       ref_dy=-2.0, val_dy=2.0,
                       footprint="Diode_SMD:D_SOD-123"))
 
-        # Wire: SW pin2 (cx+SW_PX, cy) → D pinA (dx-D_PX, dy)
-        P.append(wire(cx + SW_PX, cy, dx - D_PX, dy))
+        # Wire: SW pin2 (cx+SW_PX) → D pinA (dx-D_PX)
+        P.append(wire(cx + SW_PX, cy, dx - D_PX, cy))
 
-        # COL net label on SW pin1 (left side, rotation=180)
+        # COL net label on SW pin1 (left side)
         col_name = f"COL{col}"
         P.append(label(col_name, cx - SW_PX, cy, 180))
 
-        # ROW net label on D pinK (right side, rotation=0)
+        # ROW net label on D pinK (right side)
         row_name = f"ROW{row}"
-        P.append(label(row_name, dx + D_PX, dy, 0))
+        P.append(label(row_name, dx + D_PX, cy, 0))
 
     # ── U1 pin connections ────────────────────────────────────────────────────
-    SL = 5.08   # stub wire length
 
     # Left-side pins
     left_conns = {
@@ -585,11 +609,11 @@ def generate():
 
     # ── C1 connections: VCC (top) + GND (bottom) ─────────────────────────────
     for cx, cy, ci in [(C1_X, C1_Y, "11"), (C2_X, C2_Y, "12")]:
-        # pin1 (top) = VCC
+        # Device:C pin2 at (0,-3.81) = top → VCC
         P.append(power_sym(cx, cy - C_PY - 2.54, "VCC", f"#PWR0{pwr_count[0]:02d}"))
         pwr_count[0] += 1
         P.append(wire(cx, cy - C_PY - 2.54, cx, cy - C_PY))
-        # pin2 (bottom) = GND
+        # Device:C pin1 at (0,+3.81) = bottom → GND
         P.append(power_sym(cx, cy + C_PY + 2.54, "GND", f"#PWR0{pwr_count[0]:02d}", rot=180))
         pwr_count[0] += 1
         P.append(wire(cx, cy + C_PY, cx, cy + C_PY + 2.54))
@@ -605,9 +629,14 @@ def generate():
     pwr_count[0] += 1
     P.append(wire(bm_x - 2.54, bm_y, bm_x, bm_y))
 
+    # ── PWR_FLAG: mark GND as driven (suppress power_pin_not_driven) ──────────
+    # Place near C1 GND connection
+    P.append(pwr_flag(C1_X + 2.54, C1_Y + C_PY + 2.54, "#FLG01"))
+    P.append(wire(C1_X, C1_Y + C_PY + 2.54, C1_X + 2.54, C1_Y + C_PY + 2.54))
+
     # ── MH1, MH2: no-connect on mounting pin ─────────────────────────────────
-    P.append(no_connect(MH1_X, MH1_Y + 2.54))
-    P.append(no_connect(MH2_X, MH2_Y + 2.54))
+    P.append(no_connect(MH1_X, MH1_Y - 2.54))
+    P.append(no_connect(MH2_X, MH2_Y - 2.54))
 
     # ── Footer ───────────────────────────────────────────────────────────────
     P.append(")\n")
