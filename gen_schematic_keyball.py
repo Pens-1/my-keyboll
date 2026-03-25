@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """
-Keyball39 Custom Schematic Generator
+Keyball39 Custom Schematic Generator (Reversible PCB)
 Output: keyball39_custom.kicad_sch
+
+Reversible design:
+  - Same PCB used for left and right hand (flip to change side)
+  - JP1 solder jumper: bridge on LEFT board only → firmware detects L/R
+  - JP2-JP6 solder jumpers: bridge on BALL side only → routes SPI to PMW3610
+  - Duplex matrix scanning in firmware handles row/col swap on flip
 
 Components:
   U1         : SuperMini nRF52840 socket (24-pin 2.54mm)
@@ -11,18 +17,30 @@ Components:
   SW1-SW22   : Key switches MX-compatible
   D1-D22     : 1N4148 diodes SOD-123
   MH1, MH2   : M2 mounting holes (trackball case)
+  JP1        : LEFT detection solder jumper (P0.02 → GND)
+  JP2-JP6    : SPI signal solder jumpers (MOSI/MISO/SCK/NCS/MOTION)
 
 Pin assignments (SuperMini nRF52840):
   Left  col: COL0(P0.06) COL1(P0.08) GND GND COL2(P0.17) COL3(P0.20)
              COL4(P0.22) COL5(P0.24) ROW0(P1.00) ROW1(P0.11)
              MOTION(P1.04) NCS(P1.06)
   Right col: ROW2(P0.09) MOSI(P0.10) MISO(P1.11) SCK(P1.13) ROW3(P1.15)
-             NC NC NC VCC RST GND BATIN(P0.04)
+             LEFT_DET(P0.02) NC NC VCC RST GND BATIN(P0.04)
 
 Key matrix (4 rows x 6 cols = 24 max, 22 populated):
-  COLn -> SW -> D(1N4148) -> ROWn
+  COLn -> SW -> D(1N4148) -> ROWn  (duplex: scans both COL→ROW and ROW→COL)
   Row0: SW1-SW6    Row1: SW7-SW12
   Row2: SW13-SW18  Row3: SW19-SW22 (4 keys, thumb cluster)
+
+Solder jumper routing:
+  MCU net      JP    Sensor net     J1 pin
+  ─────────    ──    ──────────     ──────
+  MOSI     ── JP2 ── MOSI_S    ──  pin6
+  MISO     ── JP3 ── MISO_S    ──  pin7
+  SCK      ── JP4 ── SCK_S     ──  pin5
+  NCS      ── JP5 ── NCS_S     ──  pin8
+  MOTION   ── JP6 ── MOTION_S  ──  pin4
+  LEFT_DET ── JP1 ── GND       (left board only)
 """
 
 import uuid
@@ -31,42 +49,58 @@ def uid():
     return str(uuid.uuid4())
 
 # ─── Layout constants ────────────────────────────────────────────────────────
-# SuperMini U1: left side of schematic
-U1_X,  U1_Y  = 35.0,  148.0
+# A3 layout zones:
+#   Top      (y  30-110): Key matrix 4×6 grid
+#   Middle   (y 130-200): U1 (left), J1 (centre), J2 (right)
+#   Bottom   (y 220-260): C1/C2 (left), MH1/MH2 (right)
+
+# SuperMini U1: centre-left
+U1_X,  U1_Y  = 80.0,  170.0
 SM_BW, SM_PL  = 7.62,  2.54
 SM_PX          = SM_BW + SM_PL   # 10.16 mm from centre to pin tip
 SM_Y0, SM_STEP = 13.97, 2.54
 
-# PMW3610 J1: upper right
-J1_X,  J1_Y  = 385.0, 65.0
+# PMW3610 J1: centre-right
+J1_X,  J1_Y  = 250.0, 160.0
 J1_BW, J1_PL  = 3.81,  5.08
 J1_PX          = J1_BW + J1_PL   # 8.89
 J1_Y0, J1_STEP = 8.89,  2.54
 
-# Battery J2: lower left
-J2_X,  J2_Y  = 35.0, 255.0
+# Battery J2: right
+J2_X,  J2_Y  = 350.0, 150.0
 J2_BW, J2_PL  = 3.81,  5.08
 J2_PX          = J2_BW + J2_PL
 J2_Y0, J2_STEP = 1.27,  2.54
 
-# Capacitors (vertical, VCC top / GND bottom)
+# Capacitors C1/C2: bottom-left (near U1)
 C_PY = 3.81     # Device:C pin-tip distance from centre (pin1 at +C_PY, pin2 at -C_PY)
-C1_X, C1_Y = 362.0, 118.0
-C2_X, C2_Y = 382.0, 118.0
+C1_X, C1_Y = 175.0, 240.0
+C2_X, C2_Y = 195.0, 240.0
 
-# Mounting holes
-MH1_X, MH1_Y = 355.0, 252.0
-MH2_X, MH2_Y = 380.0, 252.0
+# Mounting holes: bottom-right
+MH1_X, MH1_Y = 300.0, 245.0
+MH2_X, MH2_Y = 325.0, 245.0
 
-# Key matrix grid
-MX0, MY0    = 85.0, 35.0   # origin of first cell (row0, col0)
-CELL_DX     = 22.0          # horizontal cell spacing
-CELL_DY     = 16.0          # vertical cell spacing
+# Solder jumpers
+JP_PL = 2.54     # jumper pin length
+JP_BW = 1.27     # jumper body half-width
+JP_PX = JP_BW + JP_PL   # 3.81 mm from centre to pin tip
+# JP2-JP6: SPI signal jumpers (vertical column between U1 and J1)
+JP_X  = 165.0
+JP_Y0 = 145.0    # Y of first SPI jumper (JP2/MOSI)
+JP_DY = 8.0      # vertical spacing between jumpers
+# JP1: LEFT detection jumper (below SPI jumpers)
+JP1_X, JP1_Y = 165.0, 200.0
+
+# Key matrix grid: top area
+MX0, MY0    = 50.0, 30.0    # origin of first cell (row0, col0)
+CELL_DX     = 24.0           # horizontal cell spacing (wider for readability)
+CELL_DY     = 18.0           # vertical cell spacing (taller for readability)
 
 # In-cell offsets (SW + D in series, horizontal)
 # SW pin1(COL) ── wire ── SW ── wire ── D_anode ── D ── D_cathode(ROW)
 SW_PX  = 5.08   # SW pin-tip distance from SW centre (pin1 at -SW_PX, pin2 at +SW_PX)
-D_DX   = 10.16  # diode centre offset from SW centre
+D_DX   = 12.0   # diode centre offset from SW centre (wider for readability)
 D_PX   = 2.54   # diode pin-tip distance from D centre (A at -D_PX, K at +D_PX)
 
 # Matrix definition: (row, col, sw_num, d_num)
@@ -159,7 +193,7 @@ def lib_supermini():
         (15, "MISO/P1.11",  "input"),
         (16, "SCK/P1.13",   "output"),
         (17, "ROW3/P1.15",  "bidirectional"),
-        (18, "P0.02",       "bidirectional"),
+        (18, "LEFT_DET/P0.02", "bidirectional"),
         (19, "P0.29",       "bidirectional"),
         (20, "P0.31",       "bidirectional"),
         (21, "VCC",         "power_out"),
@@ -356,6 +390,34 @@ def lib_mounting_hole():
     return "".join(L)
 
 
+def lib_jumper():
+    """Solder jumper symbol (2-pad, normally open)."""
+    px = JP_PX
+    L = []
+    L.append('    (symbol "SolderJumper"\n')
+    L.append('      (in_bom yes) (on_board yes)\n')
+    L.append('      (property "Reference" "JP" (at 0 2.54 0)\n'
+             '        (effects (font (size 1.27 1.27))))\n')
+    L.append('      (property "Value" "SolderJumper" (at 0 -2.54 0)\n'
+             '        (effects (font (size 1.27 1.27))))\n')
+    L.append('      (property "Footprint" "Jumper:SolderJumper-2_P1.3mm_Open" (at 0 0 0)\n'
+             '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
+    L.append('      (symbol "SolderJumper_0_1"\n')
+    # Two pads with a gap (open jumper)
+    L.append('        (polyline (pts (xy -1.27 -0.635) (xy -1.27 0.635))\n'
+             '          (stroke (width 0.254)) (fill (type none)))\n')
+    L.append('        (polyline (pts (xy 1.27 -0.635) (xy 1.27 0.635))\n'
+             '          (stroke (width 0.254)) (fill (type none)))\n')
+    L.append('        (polyline (pts (xy -1.27 0) (xy -0.508 0))\n'
+             '          (stroke (width 0.254) (type dash)) (fill (type none)))\n')
+    L.append('        (polyline (pts (xy 0.508 0) (xy 1.27 0))\n'
+             '          (stroke (width 0.254) (type dash)) (fill (type none)))\n')
+    L.append(pin(0,   -px, 0, JP_PL, "A", "1", "passive"))
+    L.append(pin(180,  px, 0, JP_PL, "B", "2", "passive"))
+    L.append('      )\n    )\n')
+    return "".join(L)
+
+
 def lib_power_vcc():
     return """    (symbol "power:VCC"
       (power) (pin_names (offset 0)) (in_bom yes) (on_board yes)
@@ -455,6 +517,7 @@ def generate():
     P.append(lib_power_vcc())
     P.append(lib_power_gnd())
     P.append(lib_pwr_flag())
+    P.append(lib_jumper())
     P.append("  )\n\n")
 
     # ── U1: SuperMini nRF52840 ────────────────────────────────────────────────
@@ -541,7 +604,7 @@ def generate():
         15: ("MISO",   "label"),
         16: ("SCK",    "label"),
         17: ("ROW3",   "label"),
-        18: (None,     "nc"),
+        18: ("LEFT_DET", "label"),
         19: (None,     "nc"),
         20: (None,     "nc"),
         21: ("VCC",    "power"),
@@ -585,14 +648,14 @@ def generate():
 
     # ── J1 PMW3610 connections ────────────────────────────────────────────────
     j1_conns = {
-        1: ("GND",    "power"),
-        2: ("VCC",    "power"),
-        3: (None,     "nc"),
-        4: ("MOTION", "label"),
-        5: ("SCK",    "label"),
-        6: ("MOSI",   "label"),
-        7: ("MISO",   "label"),
-        8: ("NCS",    "label"),
+        1: ("GND",      "power"),
+        2: ("VCC",      "power"),
+        3: (None,       "nc"),
+        4: ("MOTION_S", "label"),   # via JP6
+        5: ("SCK_S",    "label"),   # via JP4
+        6: ("MOSI_S",   "label"),   # via JP2
+        7: ("MISO_S",   "label"),   # via JP3
+        8: ("NCS_S",    "label"),   # via JP5
     }
     for n, (net, kind) in j1_conns.items():
         px, py = j1L(n)
@@ -629,6 +692,35 @@ def generate():
     pwr_count[0] += 1
     P.append(wire(bm_x - 2.54, bm_y, bm_x, bm_y))
 
+    # ── Solder jumpers: SPI signal routing (JP2-JP6) ──────────────────────────
+    # MCU-side net ── [JP] ── Sensor-side net
+    spi_jumpers = [
+        ("JP2", "MOSI",   "MOSI_S"),
+        ("JP3", "MISO",   "MISO_S"),
+        ("JP4", "SCK",    "SCK_S"),
+        ("JP5", "NCS",    "NCS_S"),
+        ("JP6", "MOTION", "MOTION_S"),
+    ]
+    for i, (ref, mcu_net, sns_net) in enumerate(spi_jumpers):
+        jx = JP_X
+        jy = JP_Y0 + i * JP_DY
+        P.append(inst("SolderJumper", ref, ref, jx, jy,
+                      ref_dy=-2.0, val_dy=2.0,
+                      footprint="Jumper:SolderJumper-2_P1.3mm_Open"))
+        # MCU-side label on pin1 (left)
+        P.append(label(mcu_net, jx - JP_PX, jy, 180))
+        # Sensor-side label on pin2 (right)
+        P.append(label(sns_net, jx + JP_PX, jy, 0))
+
+    # ── JP1: LEFT detection jumper (bridge on left board only) ──────────────
+    P.append(inst("SolderJumper", "JP1", "LEFT", JP1_X, JP1_Y,
+                  ref_dy=-2.0, val_dy=2.0,
+                  footprint="Jumper:SolderJumper-2_P1.3mm_Open"))
+    P.append(label("LEFT_DET", JP1_X - JP_PX, JP1_Y, 180))
+    P.append(power_sym(JP1_X + JP_PX + 2.54, JP1_Y, "GND", f"#PWR0{pwr_count[0]:02d}"))
+    pwr_count[0] += 1
+    P.append(wire(JP1_X + JP_PX, JP1_Y, JP1_X + JP_PX + 2.54, JP1_Y))
+
     # ── PWR_FLAG: mark GND as driven (suppress power_pin_not_driven) ──────────
     # Place near C1 GND connection
     P.append(pwr_flag(C1_X + 2.54, C1_Y + C_PY + 2.54, "#FLG01"))
@@ -659,9 +751,18 @@ if __name__ == "__main__":
     print("  SW1-SW22  Key switches (MX-compatible)")
     print("  D1-D22   1N4148 diodes (SOD-123)")
     print("  MH1,MH2  M2 mounting holes")
+    print("  JP1      LEFT detection solder jumper (P0.02 → GND)")
+    print("  JP2-JP6  SPI signal solder jumpers (ball side only)")
     print()
-    print("Key matrix net labels:")
-    print("  COL0-5  column lines (from SuperMini left-side pins 1,2,5,6,7,8)")
-    print("  ROW0-3  row lines    (from SuperMini pins 9,10,13,17)")
-    print("  MOTION/NCS/MOSI/MISO/SCK  SPI signals to PMW3610")
-    print("  BATIN   battery positive (J2 pin1 → SuperMini pin24)")
+    print("Reversible design:")
+    print("  JP1: bridge on LEFT board → firmware detects left/right")
+    print("  JP2-JP6: bridge on BALL side → routes SPI to PMW3610")
+    print("  Duplex matrix: firmware scans COL→ROW and ROW→COL")
+    print()
+    print("Net labels:")
+    print("  COL0-5    column lines")
+    print("  ROW0-3    row lines")
+    print("  MOSI/MISO/SCK/NCS/MOTION  MCU-side SPI signals")
+    print("  MOSI_S/MISO_S/SCK_S/NCS_S/MOTION_S  sensor-side (via JP)")
+    print("  LEFT_DET  left detection (JP1 → GND)")
+    print("  BATIN     battery positive (J2 pin1 → SuperMini pin24)")

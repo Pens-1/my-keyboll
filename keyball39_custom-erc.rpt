@@ -1,102 +1,102 @@
-ERC report (2026-03-25T19:38:12+0900, Encoding UTF8)
+ERC report (2026-03-25T19:59:40+0900, Encoding UTF8)
 Report includes: Errors
 
 ***** Sheet /
 [label_dangling]: Label not connected to anything
     ; error
-    @(79.92 mm, 35.00 mm): Label 'COL0'
+    @(44.92 mm, 30.00 mm): Label 'COL0'
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(90.08 mm, 35.00 mm): Horizontal Wire, length 2.54 mm
-[wire_dangling]: Wires not connected to anything
-    ; error
-    @(90.08 mm, 51.00 mm): Horizontal Wire, length 2.54 mm
+    @(55.08 mm, 30.00 mm): Horizontal Wire, length 4.38 mm
 [label_dangling]: Label not connected to anything
     ; error
-    @(97.70 mm, 35.00 mm): Label 'ROW0'
+    @(64.54 mm, 30.00 mm): Label 'ROW0'
+[wire_dangling]: Wires not connected to anything
+    ; error
+    @(55.08 mm, 48.00 mm): Horizontal Wire, length 4.38 mm
 [label_dangling]: Label not connected to anything
     ; error
-    @(101.92 mm, 35.00 mm): Label 'COL1'
+    @(68.92 mm, 30.00 mm): Label 'COL1'
 [label_dangling]: Label not connected to anything
     ; error
-    @(97.70 mm, 51.00 mm): Label 'ROW1'
+    @(64.54 mm, 48.00 mm): Label 'ROW1'
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(90.08 mm, 67.00 mm): Horizontal Wire, length 2.54 mm
+    @(79.08 mm, 30.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(112.08 mm, 35.00 mm): Horizontal Wire, length 2.54 mm
+    @(55.08 mm, 66.00 mm): Horizontal Wire, length 4.38 mm
 [label_dangling]: Label not connected to anything
     ; error
-    @(97.70 mm, 67.00 mm): Label 'ROW2'
+    @(64.54 mm, 66.00 mm): Label 'ROW2'
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(90.08 mm, 83.00 mm): Horizontal Wire, length 2.54 mm
-[wire_dangling]: Wires not connected to anything
-    ; error
-    @(112.08 mm, 51.00 mm): Horizontal Wire, length 2.54 mm
+    @(79.08 mm, 48.00 mm): Horizontal Wire, length 4.38 mm
 [label_dangling]: Label not connected to anything
     ; error
-    @(97.70 mm, 83.00 mm): Label 'ROW3'
+    @(92.92 mm, 30.00 mm): Label 'COL2'
+[wire_dangling]: Wires not connected to anything
+    ; error
+    @(55.08 mm, 84.00 mm): Horizontal Wire, length 4.38 mm
+[wire_dangling]: Wires not connected to anything
+    ; error
+    @(79.08 mm, 66.00 mm): Horizontal Wire, length 4.38 mm
 [label_dangling]: Label not connected to anything
     ; error
-    @(123.92 mm, 35.00 mm): Label 'COL2'
+    @(64.54 mm, 84.00 mm): Label 'ROW3'
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(112.08 mm, 67.00 mm): Horizontal Wire, length 2.54 mm
+    @(103.08 mm, 30.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(134.08 mm, 35.00 mm): Horizontal Wire, length 2.54 mm
+    @(103.08 mm, 48.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(112.08 mm, 83.00 mm): Horizontal Wire, length 2.54 mm
-[wire_dangling]: Wires not connected to anything
-    ; error
-    @(134.08 mm, 51.00 mm): Horizontal Wire, length 2.54 mm
-[wire_dangling]: Wires not connected to anything
-    ; error
-    @(134.08 mm, 67.00 mm): Horizontal Wire, length 2.54 mm
+    @(79.08 mm, 84.00 mm): Horizontal Wire, length 4.38 mm
 [label_dangling]: Label not connected to anything
     ; error
-    @(145.92 mm, 35.00 mm): Label 'COL3'
+    @(116.92 mm, 30.00 mm): Label 'COL3'
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(134.08 mm, 83.00 mm): Horizontal Wire, length 2.54 mm
+    @(103.08 mm, 66.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(156.08 mm, 35.00 mm): Horizontal Wire, length 2.54 mm
+    @(127.08 mm, 30.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(156.08 mm, 51.00 mm): Horizontal Wire, length 2.54 mm
+    @(103.08 mm, 84.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(156.08 mm, 67.00 mm): Horizontal Wire, length 2.54 mm
+    @(127.08 mm, 48.00 mm): Horizontal Wire, length 4.38 mm
+[wire_dangling]: Wires not connected to anything
+    ; error
+    @(127.08 mm, 66.00 mm): Horizontal Wire, length 4.38 mm
 [label_dangling]: Label not connected to anything
     ; error
-    @(167.92 mm, 35.00 mm): Label 'COL4'
+    @(140.92 mm, 30.00 mm): Label 'COL4'
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(156.08 mm, 83.00 mm): Horizontal Wire, length 2.54 mm
+    @(127.08 mm, 84.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(178.08 mm, 35.00 mm): Horizontal Wire, length 2.54 mm
+    @(151.08 mm, 30.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(178.08 mm, 51.00 mm): Horizontal Wire, length 2.54 mm
+    @(151.08 mm, 48.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(178.08 mm, 67.00 mm): Horizontal Wire, length 2.54 mm
+    @(151.08 mm, 66.00 mm): Horizontal Wire, length 4.38 mm
 [label_dangling]: Label not connected to anything
     ; error
-    @(189.92 mm, 35.00 mm): Label 'COL5'
+    @(164.92 mm, 30.00 mm): Label 'COL5'
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(200.08 mm, 35.00 mm): Horizontal Wire, length 2.54 mm
+    @(175.08 mm, 30.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(200.08 mm, 51.00 mm): Horizontal Wire, length 2.54 mm
+    @(175.08 mm, 48.00 mm): Horizontal Wire, length 4.38 mm
 [wire_dangling]: Wires not connected to anything
     ; error
-    @(200.08 mm, 67.00 mm): Horizontal Wire, length 2.54 mm
+    @(175.08 mm, 66.00 mm): Horizontal Wire, length 4.38 mm
 
  ** ERC messages: 32  Errors 32  Warnings 0
