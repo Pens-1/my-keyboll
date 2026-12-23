@@ -245,6 +245,11 @@ def add_text(fp, text, x, y, layers=(pcbnew.F_SilkS, pcbnew.B_SilkS), size=1.0, 
         fp.Add(t)
 
 
+# Pad 2 of SW21 is 0.2 mm shorter at its outer end than KiCad's MSK12C02 pad (1.1 of 1.3 mm
+# left): the hole of the third Choc V2 leg of SW17 would be 0.10 mm from it, 0.25 are needed.
+PAD2_TRIM = 0.2
+
+
 # ── Footprints (origin = part centre, coordinates as seen from F) ──
 def switch_footprint():
     """Reversible Kailh Choc hot-swap socket (CPG135001S30) for Choc V1 and V2.
@@ -252,8 +257,10 @@ def switch_footprint():
     Geometry from marbastlib, SW_choc_v2_HS_CPG135001S30_1u. B carries the socket of the
     right hand, F the same mirrored in x (left hand). Pad 1 = column, pad 2 = diode, on
     both sides. The holes are not plated, because each one also serves the other hand.
-    Holes at +-5.5: side posts of Choc V1. The hole for the third pin of some V2 switches
-    is left out: ours have none, and it would sit in the pads of SW21.
+    Holes at +-5.5: side posts of Choc V1. Holes of 1.6 mm at (+-5.0, +5.15): the third
+    (locating) leg of Choc V2 (marbastlib's MP pad at (-5.0, -5.15) as seen from the socket;
+    Kailh CPG135301D03: hole 1.60, 5.00 and 5.15 from the centre). One of the two serves each
+    hand, the other is a spare hole.
     """
     fp = new_footprint("SW_Choc_reversible", smd=True)
     add_npth(fp, 0, 0, 5.0)
@@ -261,6 +268,7 @@ def switch_footprint():
     for s, layers in ((1, BACK), (-1, FRONT)):
         add_npth(fp, s * 5.0, -3.75, 3.0)
         add_npth(fp, s * 5.5, 0, 1.9)
+        add_npth(fp, s * 5.0, 5.15, 1.6)
         add_smd(fp, "1", s * 8.245, -3.75, 2.65, 2.6, layers)
         # corner cut off towards the other orientation's hole
         add_smd(fp, "2", -s * 3.245, -5.95, 2.65, 2.6, layers,
@@ -368,7 +376,10 @@ def power_switch_footprint():
     for s, layers, silk, fab in ((1, FRONT, pcbnew.F_SilkS, pcbnew.F_Fab),
                                  (-1, BACK, pcbnew.B_SilkS, pcbnew.B_Fab)):
         for number, x in (("1", 2.25), ("2", s * 0.75), ("3", -2.25)):
-            add_smd(fp, number, x, -1.95, 0.6, 1.3, layers)
+            if number == "2":      # shortened at the outer end: the 3rd leg hole of SW17 is beside it
+                add_smd(fp, number, x, -1.95 + PAD2_TRIM / 2, 0.6, 1.3 - PAD2_TRIM, layers)
+            else:
+                add_smd(fp, number, x, -1.95, 0.6, 1.3, layers)
         for x in (-3.675, 3.675):
             for y in (-1.1, 1.1):
                 add_smd(fp, "", x, y, 1.05, 0.7, layers)

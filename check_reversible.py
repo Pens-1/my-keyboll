@@ -55,6 +55,7 @@ SHELL_HALF, SHELL_FRONT, SHELL_REAR = 4.5, -4.95, 2.85
 # （USB Type-C Cable and Connector Specification R2.0、図 3-1 と 3-3、usb.org）。奥まで挿すと樹脂の面は USB の先から
 # 0.45 mm 手前で止まる計算。ここでは一番きびしく、USB の先に当たる所まで来るとする
 PLUG_HALF, PLUG_LONG = 12.35 / 2, 35
+PAD2_TRIM = 0.2                          # SW21 のパッド 2 の外側の端を短くした分（gen_pcb_roba.py と同じ）
 ARM_MIN, TIP_MIN = 7.0, 6.0               # 切り欠きの腕の幅の下限（端の穴の高さ / 先の方）。旧外形は 4.0 / 3.4
 PIN_HALF = 0.32                          # ピンヘッダのピン 0.64 mm 角
 CUT_TOL, PIN_PLAY = 0.2, 0.15            # 外形の公差（JLCPCB ± 0.2）、穴 1.0（+0.13）の中のピンのがた 0.146
@@ -385,7 +386,8 @@ def collisions(b, part, keys, socket):
             upper.append((ref, "スイッチ", [put(fp, up, box(-7.5, -7.5, 7.5, 7.5), 0, c)]))
             d = part["D" + ref[2:]]
             lower.append((d.GetReference(), "ダイオード", [put(d, low, box(-1.925, -0.9, 1.925, 0.9))]))       # SOD-123
-        lower.append(("SW21", "SW21", [put(part["SW21"], low, p) for p in (box(-4.2, -1.45, 4.2, 1.45), box(-2.55, -2.6, 2.55, -1.4), box(-1.45, 1.4, 1.45, 2.85))]))
+            lower.append((ref, "足", [put(fp, low, circle(-5.0, -5.15, 0.8), KEY_TURN, c)]))                # Choc V2 の 3 本目の足（下の面に出る 1.6 mm）
+        lower.append(("SW21", "SW21", [put(part["SW21"], low, p) for p in (box(-4.2, -1.45, 4.2, 1.45), box(-2.55, -2.6, -1.95, -1.4), box(1.95, -2.6, 2.55, -1.4), box(-1.95, -2.6 + PAD2_TRIM, 1.95, -1.4), box(-1.45, 1.4, 1.45, 2.85))]))   # 端子のパッド 3 つ。真ん中（パッド 2）だけ外側の端が PAD2_TRIM 短い
         lower.append(("J2", "J2", [put(part["J2"], low, box(jx1, -jy2 - row, jx2, -jy1 - row)),
                                    put(part["J2"], low, box(-1.5, -1.75, 1.5, 1.75)), put(part["J2"], low, box(-4.1, -7.45, 4.1, -4.05))]))
         lower.append(("U1", "U1 の足", tails("U1")))
@@ -406,6 +408,8 @@ def collisions(b, part, keys, socket):
                     least[kind] = (value, who)
             for i, (r1, k1, s1) in enumerate(group):
                 for r2, k2, s2 in group[i + 1:]:
+                    if r1 == r2 and "足" in (k1, k2):           # 自分のスイッチの足
+                        continue
                     note(" - ".join(sorted((k1, k2))), min(gap(p, q) for p in s1 for q in s2), f"{r1}/{r2}")
                 if k1 not in ("ソケット", "スイッチ"):         # ほかの部品の穴（スイッチの軸や端子が通る）
                     for r2, h in holes:
@@ -485,13 +489,16 @@ def main():
     ref_pad = {n: [q for q in socket.Pads() if q.GetNumber() == n and q.IsOnLayer(pcbnew.F_Mask)
                    and q.GetAttribute() == pcbnew.PAD_ATTRIB_SMD] for n in "12"}
     ref_hole = [(mm(q.GetPosition().x), mm(q.GetPosition().y), mm(q.GetDrillSize().x) / 2) for q in socket.Pads()
-                if q.HasHole() and q.GetNumber() != "MP"]           # MP = 3 本目の足。買ったスイッチにはない
+                if q.HasHole()]
+    # 旧 SW_MX_Choc との比較は Choc V1 の穴だけ。MP = Choc V2 の 3 本目の足（1.6 mm）は下の穴の検査で見る
+    mp_hole = [h for h, q in zip(ref_hole, [q for q in socket.Pads() if q.HasHole()]) if q.GetNumber() == "MP"]
+    ref_hole_v1 = [h for h in ref_hole if h not in mp_hole]
     old_fp = pcbnew.FootprintLoad(f"{OLD}/_kicad_footprints", "SW_MX_Choc")
     old_at = [(mm(q.GetPosition().x), mm(q.GetPosition().y) + 0.025) for q in old_fp.Pads()]   # 原点は 0.025 ずれ
     want = [(mm(q.GetPosition().x), -mm(q.GetPosition().y)) for n in "12" for q in ref_pad[n]] + \
-           [(x, -y) for x, y, _ in ref_hole]
+           [(x, -y) for x, y, _ in ref_hole_v1]
     far = max(min(math.dist(w, o) for o in old_at) for w in want)
-    check(len(want) == 5 and far < 0.1, f"参照の足型（marbastlib）と旧 SW_MX_Choc の Choc 部分が一致、最大の差 {far:.3f} mm")
+    check(len(want) == 5 and len(mp_hole) == 1 and abs(mp_hole[0][2] - 0.8) < 0.01 and far < 0.1, f"参照の足型（marbastlib）と旧 SW_MX_Choc の Choc 部分が一致、最大の差 {far:.3f} mm")
 
     def spot(view, fp, x, y, seen_from_socket=True):
         """参照の足型の座標 -> 基板の座標"""
@@ -534,7 +541,7 @@ def main():
                     not on["1"].startswith("/COL") or on["2"] != nets_of(part["D" + ref[2:]])["2"]:
                 bad_net.append((ref, on))
         report(bad_pad, f"{view.hand}手: 参照のパッドを同じ番号で覆う（一番少ない所で {100 * least:.0f} %、85 % 以上）")
-        report(bad_hole, f"{view.hand}手: 参照の穴（中央 5.0、端子 3.0 × 2）と Choc の端子の位置が全部開いている")
+        report(bad_hole, f"{view.hand}手: 参照の穴（中央 5.0、端子 3.0 × 2、3 本目の足 MP 1.6）と Choc の端子の位置が全部開いている")
         report(bad_net, f"{view.hand}手: パッド 1 = COL、パッド 2 = ダイオードのアノード")
     left_over = [(p.GetParentFootprint().GetReference()) for f in keys for p in f.Pads()
                  if p.HasHole() and p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
@@ -624,8 +631,10 @@ def main():
             if q.HasHole():
                 hit = [p for p in pegs if (p.GetPosition() - at(x, y)).EuclideanNorm() < 20000 and p.GetDrillSize().x >= q.GetDrillSize().x]
             else:
+                # パッド 2 だけ外側の端を PAD2_TRIM 短くしてある（SW17 の 3 本目の足の穴との間隔のため）。残る範囲は全部覆う
+                lo = -.45 if q.GetNumber() != "2" else -.45 + (PAD2_TRIM + .05) / h
                 hit = [p for p in sw21.Pads() if p.IsOnLayer(view.lower) and not p.HasHole() and all(
-                    p.GetEffectiveShape(view.lower).Collide(at(x + w * i, y + h * j), 0) for i in (-.45, .45) for j in (-.45, .45))]
+                    p.GetEffectiveShape(view.lower).Collide(at(x + w * i, y + h * j), 0) for i in (-.45, .45) for j in (lo, .45))]
                 nets[q.GetNumber()] = hit[0].GetNetname() if hit else None
             if len(hit) != 1:
                 bad.append((q.GetNumber() or "穴", x, y))

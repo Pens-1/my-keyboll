@@ -7,7 +7,7 @@
 		(at 0 0 0)
 		(layer "F.SilkS")
 		(hide yes)
-		(uuid "94dfb626-a389-4fd2-a60c-700d3186ade8")
+		(uuid "f1c0e321-35ab-444b-b761-72cc80fdcd4f")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -19,7 +19,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "d16a058f-ba04-4594-8c3e-04d94b3e557b")
+		(uuid "aa1da7d3-2811-41a6-a54b-84a527bd416a")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -31,7 +31,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "b53eef5b-1852-42c0-9f92-471316500838")
+		(uuid "18c77534-a8ec-44d2-9c77-ec4248d2f556")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -43,7 +43,7 @@
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
-		(uuid "6d46fc6c-a1e2-4d54-982f-1d9a9e176251")
+		(uuid "9f9b226b-0499-4c06-9d58-b38aa3f2d694")
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -60,7 +60,7 @@
 			(type default)
 		)
 		(layer "B.CrtYd")
-		(uuid "bf4f39b4-08a9-492c-a982-6578ea6a442a")
+		(uuid "b4c916d1-0933-436f-9898-b7e033f7580b")
 	)
 	(fp_line
 		(start -1.5 0.75)
@@ -70,7 +70,7 @@
 			(type default)
 		)
 		(layer "B.CrtYd")
-		(uuid "61ae00e8-6d02-4652-a7c1-9ece8a38783f")
+		(uuid "0c7fbd51-1bdc-40d3-ac65-63aef79a72e5")
 	)
 	(fp_line
 		(start 1.5 -0.75)
@@ -80,7 +80,7 @@
 			(type default)
 		)
 		(layer "B.CrtYd")
-		(uuid "8e4cc5ae-eb58-403a-a861-6f033e1c1028")
+		(uuid "55a12d92-5b51-4eb1-b312-cbf64b47d486")
 	)
 	(fp_line
 		(start 1.5 0.75)
@@ -90,12 +90,12 @@
 			(type default)
 		)
 		(layer "B.CrtYd")
-		(uuid "8aaf83fb-9ddf-43e0-9e42-0d2ca552b484")
+		(uuid "8e7d469b-51a3-495a-bd51-9c9a284571a3")
 	)
 	(fp_text user "${REFERENCE}"
 		(at -2.1 0 90)
 		(layer "B.SilkS")
-		(uuid "43f4d5cc-3618-4485-8dfe-d8447a5637a7")
+		(uuid "809f4d0d-b63d-48a5-80a2-7122903452f0")
 		(effects
 			(font
 				(size 1 1)
@@ -109,14 +109,14 @@
 		(size 0.95 1)
 		(layers "B.Cu" "B.Mask" "B.Paste")
 		(thermal_bridge_angle 45)
-		(uuid "d73de76c-80f7-44a2-976d-8bcf67a62104")
+		(uuid "a35f397a-30f4-49a9-9e73-ab772f6136a4")
 	)
 	(pad "2" smd rect
 		(at 0.8 0)
 		(size 0.95 1)
 		(layers "B.Cu" "B.Mask" "B.Paste")
 		(thermal_bridge_angle 45)
-		(uuid "ed741ff1-a390-44ff-ba78-b2dead56018d")
+		(uuid "00cdffd6-f3e9-4f01-8f07-bfde87925899")
 	)
 	(embedded_fonts no)
 )
