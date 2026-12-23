@@ -28,7 +28,7 @@ side with the key switches, "lower" the side with the sockets.
 
 Fixed parts : SW1-20 (old key centres), D1-20, SW21, J1 (old position), H1-H6 (old
               positions, moved as little as the pads allow), U1 (as low as the keycap
-              below it allows; the outline is raised to its USB end), Q1, R1, JP1
+              below it allows; the outline goes beyond its USB end, see SM_EDGE), Q1, R1, JP1
               (between SW17 and the thumb keys, clear of the switch bodies)
 Free parts  : J2, C1, C2, RSW1 (kept at KEEP while nothing is in the way)
 Run check_reversible.py afterwards for an independent check of both hands.
@@ -74,10 +74,8 @@ SM_WIDTH = 18.0               # 17.8 mm module, rounded up
 SM_PIN1_TO_PCB = 4.03
 SM_PIN1_TO_USB = 4.55
 SM_PIN12_TO_PCB = 1.05
-SM_USB_OVERHANG = 0.75        # USB shell beyond our board edge (module PCB: 0.23 mm)
 SM_PIN1_Y = -SM_PIN_PITCH * 11 / 2.0
 SM_TOP = SM_PIN1_Y - SM_PIN1_TO_PCB
-SM_EDGE = SM_PIN1_Y - SM_PIN1_TO_USB + SM_USB_OVERHANG      # our board edge
 SM_BOTTOM = -SM_PIN1_Y + SM_PIN12_TO_PCB
 # Notch under the USB shell: on the left half the module lies face down, and its shell
 # (3.2 mm high) is taller than the header spacers (2.5 mm). The shell is 9.0 mm wide and
@@ -86,6 +84,18 @@ SM_BOTTOM = -SM_PIN1_Y + SM_PIN12_TO_PCB
 # notch goes as far as the pads of pins 1 and 24 allow (0.5 mm to their copper).
 NOTCH_HALF = 6.2
 NOTCH_END = SM_PIN1_Y + 2.85 + 0.5
+# The arms beside the notch reach under the row of holes that a header moved towards the USB
+# end would need: its last pins (0.64 mm square) meet the board, and it cannot go in. 0.4 mm
+# of board on all sides of such a pin: 0.2 mm outline tolerance, 0.15 mm play, and a rest.
+SM_EDGE = SM_PIN1_Y - 2 * SM_PIN_PITCH - 0.32 - 0.4         # tips of the arms = our board edge
+# They end beyond the USB shell, so the cable's plug passes between them: its overmold is at
+# most 12.35 mm wide (USB Type-C Specification R2.0, figure 3-3) and stops at the shell's end
+# or before it. The notch is wider from 0.6 mm behind that end on, by a 45 degree step.
+PLUG_HALF = 6.8
+PLUG_END = SM_PIN1_Y - SM_PIN1_TO_USB + 0.586
+TIP_R = 0.5                   # inner corners of the tips: larger ones would reach the pins
+# No copper under the pins that press on the tips
+TIP_KEEPOUT = SM_PIN1_Y - 1.5 * SM_PIN_PITCH + 0.01
 
 # The chip antenna sits at the end away from the USB socket (product photo). That end is
 # the same for both hands, because the module is only turned over sideways.
@@ -95,12 +105,14 @@ SWITCH_BODY = 15.0            # Choc V2 housing with its rim; 13.9 mm at the PCB
 
 # ── Outline: sharp corners, clockwise from the top left; rounded by OUTLINE_R ──
 # Names stand for coordinates that depend on U1, see outline_corners().
-# The old right half's outline, except where noted. None = top edge at U1's USB end.
+# The old right half's outline, except where noted. None = tips of the arms at U1's USB end.
+# A third value is the corner's radius instead of OUTLINE_R.
 OUTLINE_R = 1.0
 MCU_POCKET = (99.871, 120.317)   # x range of the old MCU pocket; U1 is centred in it
 OUTLINE = [
-    (99.871, None), ("notch left", None), ("notch left", "notch"),
-    ("notch right", "notch"), ("notch right", None), (120.317, None),
+    (99.871, None), ("plug left", None, TIP_R), ("plug left", "plug"), ("notch left", "step"),
+    ("notch left", "notch"), ("notch right", "notch"),
+    ("notch right", "step"), ("plug right", "plug"), ("plug right", None, TIP_R), (120.317, None),
     (120.317, 53.8), (129.6, 53.8), (129.6, 60.463),   # new: reset button beside U1
     (139.367, 60.463),
     (139.367, 57.963), (158.417, 57.963), (158.417, 55.463),
@@ -284,7 +296,7 @@ def supermini_footprint():
         add_rect(fp, fab, -w, SM_TOP, w, SM_BOTTOM, 0.1)
         add_rect(fp, fab, -4.5, SM_PIN1_Y - SM_PIN1_TO_USB, 4.5, SM_TOP + 6.0, 0.1)  # USB-C
         for x in (-w, w):
-            add_line(fp, silk, x, SM_EDGE + 1.3, x, SM_BOTTOM)
+            add_line(fp, silk, x, SM_PIN1_Y - SM_PIN_PITCH, x, SM_BOTTOM)
         add_line(fp, silk, -w, SM_BOTTOM, w, SM_BOTTOM)
         for x in (-4.2, 4.2):                             # arrows to the USB end
             for side in (-0.8, 0.8):
@@ -487,22 +499,24 @@ def read_old_board():
 def outline_corners(ux, uy):
     """OUTLINE with U1's centre (ux, uy) filled in."""
     named = {None: round(uy + SM_EDGE, 3), "notch": round(uy + NOTCH_END, 3),
-             "notch left": ux - NOTCH_HALF, "notch right": ux + NOTCH_HALF}
-    return [(named.get(x, x), named.get(y, y)) for x, y in OUTLINE]
+             "plug": round(uy + PLUG_END, 3), "step": round(uy + PLUG_END + PLUG_HALF - NOTCH_HALF, 3),
+             "notch left": ux - NOTCH_HALF, "notch right": ux + NOTCH_HALF,
+             "plug left": ux - PLUG_HALF, "plug right": ux + PLUG_HALF}
+    return [(named.get(x, x), named.get(y, y), *radius) for x, y, *radius in OUTLINE]
 
 
 def rounded_outline(pts):
     """The corners as edges: lines [start, end] and corner arcs [start, mid, end]."""
     n = len(pts)
     corners = []
-    for i, p in enumerate(pts):
-        a, b = pts[i - 1], pts[(i + 1) % n]
+    for i, (*p, radius) in enumerate([(*p, OUTLINE_R)[:3] for p in pts]):
+        a, b = pts[i - 1][:2], pts[(i + 1) % n][:2]
         u = [((q[0] - p[0]) / math.dist(q, p), (q[1] - p[1]) / math.dist(q, p)) for q in (a, b)]
         half = math.acos(u[0][0] * u[1][0] + u[0][1] * u[1][1]) / 2
         if half > math.radians(85):              # nearly straight: no arc
             corners.append([p])
             continue
-        r = min(OUTLINE_R, 0.45 * math.tan(half) * min(math.dist(p, a), math.dist(p, b)))
+        r = min(radius, 0.45 * math.tan(half) * min(math.dist(p, a), math.dist(p, b)))
         cut = r / math.tan(half)
         bisector = (u[0][0] + u[1][0], u[0][1] + u[1][1])
         k = (r / math.sin(half) - r) / math.hypot(*bisector)
@@ -571,11 +585,11 @@ def add_antenna_keepout(board, x, y):
         board.Add(z)
 
 
-def add_hole_keepout(board, x, y):
-    """No tracks, vias or pour under the screw head or spacer of a case hole, either side."""
+def add_keepout(board, name, area):
+    """No tracks, vias or pour in the area, either side."""
     z = pcbnew.ZONE(board)
     z.SetIsRuleArea(True)
-    z.SetZoneName("case hole")
+    z.SetZoneName(name)
     z.SetDoNotAllowTracks(True)
     z.SetDoNotAllowVias(True)
     z.SetDoNotAllowCopperPour(True)
@@ -583,7 +597,7 @@ def add_hole_keepout(board, x, y):
     z.SetDoNotAllowFootprints(False)
     z.SetLayerSet(pcbnew.LSET.AllCuMask(2))
     z.Outline().NewOutline()
-    for p in disc(x, y, HOLE_KEEPOUT, 48):
+    for p in area:
         z.Outline().Append(vec(*p))
     board.Add(z)
 
@@ -594,7 +608,9 @@ def read_netlist():
     subprocess.run(["kicad-cli", "sch", "export", "netlist", "-o", NET_FILE, SCH_FILE],
                    check=True, capture_output=True, text=True)
     with open(NET_FILE) as f:
-        text = f.read()
+        text = f.read().replace(HERE + os.sep, "")      # the file is published: no folder names of this PC
+    with open(NET_FILE, "w") as f:
+        f.write(text)
     pad_nets = {}
     for block in re.split(r'(?=\(net \(code)', text[text.index("(nets"):])[1:]:
         name = re.search(r'\(name\s+"([^"]*)"', block).group(1)
@@ -858,7 +874,7 @@ OPTION = {"Q1": ((116.0, 122.9, 90), rect(-2.45, -1.45, 2.45, 1.45)),
 
 def place_holes(holes, pads, live, others, outline):
     """Move each M4 hole as little as possible until its spacer clears all pads, and
-    HOLE_KEEPOUT the live ones (battery and VCC); add_hole_keepout() does it for tracks.
+    HOLE_KEEPOUT the live ones (battery and VCC); add_keepout() does it for tracks.
 
     Where a full-size spacer finds no room within 5 mm, a smaller one is tried; the
     smallest still keeps the hole itself 0.5 mm away from copper.
@@ -1103,8 +1119,10 @@ def generate_pcb(mode):
     u1_area = place(rect(-SM_WIDTH / 2, SM_TOP, SM_WIDTH / 2, SM_BOTTOM), ux, uy, 0)
     if any(separation(u1_area, c) < 0.1 for c in caps):
         raise SystemExit("U1 collides with a keycap")
-    print(f"  U1 at ({ux}, {uy}), board top edge there y={uy + SM_EDGE:.3f} (old board: 62.463)")
+    print(f"  U1 at ({ux}, {uy}), tips of the arms at y={uy + SM_EDGE:.3f}")
     add_antenna_keepout(board, ux, uy)
+    for x in (MCU_POCKET[0], ux + NOTCH_HALF):
+        add_keepout(board, "arm tip", rect(x, uy + SM_EDGE, x + ux - NOTCH_HALF - MCU_POCKET[0], uy + TIP_KEEPOUT))
 
     edges = rounded_outline(outline_corners(ux, uy))
     outline = outline_polygon(edges)
@@ -1131,7 +1149,8 @@ def generate_pcb(mode):
                          | pcbnew.FP_EXCLUDE_FROM_POS_FILES)
         board.Add(fp)
         fp.SetPosition(vec(x, y))
-        add_hole_keepout(board, x, y)
+        # under the screw head or spacer
+        add_keepout(board, "case hole", disc(x, y, HOLE_KEEPOUT, 48))
     blocks += [switch_area, u1_area] + sockets + pads + [disc(x, y, 4.55) for x, y in holes]
     for ref, (where, area) in OPTION.items():
         area = place(area, *where)

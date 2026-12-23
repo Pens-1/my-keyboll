@@ -12,8 +12,9 @@ the DSN, and the widths are net classes (setup_design_rules, export_dsn, RULES).
 
 The passing tracks are saved in roba_supermini.tracks.csv with a fingerprint of the DSN.
 While placement, nets and rules stay the same they are used again, so that a build gives
-the same board every time (Freerouting stops by time and may not). Any change of them
-starts Freerouting by itself; --reroute forces it.
+the same board every time (Freerouting stops by time and may not). After any change of them
+they are tried once: if the DRC finds nothing at all they stay, otherwise Freerouting starts
+by itself; --reroute forces it.
 
 The flow follows the electrical team's boards (27pro-denso/hardware); functions
 taken from there name their source.
@@ -352,15 +353,6 @@ def fingerprint(outline):
         with open(path) as f:
             text = f.read()
     return hashlib.sha256(text[text.index("(parser"):].encode()).hexdigest()
-
-
-def saved_tracks(outline):
-    """The rows of TRACKS_FILE if they belong to this board, otherwise None."""
-    if not os.path.exists(TRACKS_FILE):
-        return None
-    with open(TRACKS_FILE) as f:
-        mark, *rows = f.read().splitlines()
-    return [r.split(",") for r in rows] if mark == f"# {fingerprint(outline)}" else None
 
 
 def track_lines(board):
@@ -710,6 +702,28 @@ def save(board):
 
 def finish(outline, reroute=False):
     """Tracks (saved or new), repair, pour, save."""
-    rows = None if reroute else saved_tracks(outline)
-    board = route(outline) if rows is None else keep_routing(outline, rows)
+    rows = []
+    if os.path.exists(TRACKS_FILE) and not reroute:
+        with open(TRACKS_FILE) as f:
+            mark, *rows = f.read().splitlines()
+    if not rows:
+        return statistics(route(outline))
+    now = f"# {fingerprint(outline)}"
+    with open(PCB_FILE) as f:
+        placed = f.read()
+    known = pcbnew.LoadBoard(PCB_FILE).GetNetsByName().has_key
+    if mark == now:
+        board = keep_routing(outline, [r.split(",") for r in rows])
+    elif all(known(r.split(",")[0]) for r in rows):
+        print("  placement, nets or rules have changed: trying the saved tracks")
+        board = keep_routing(outline, [r.split(",") for r in rows])
+        if run_drc():
+            with open(TRACKS_FILE, "w") as f:
+                f.write("\n".join([now, *rows]) + "\n")
+        else:
+            with open(PCB_FILE, "w") as f:
+                f.write(placed)
+            board = route(outline)
+    else:
+        board = route(outline)
     return statistics(board)
