@@ -4,13 +4,12 @@ roBa v2 PCB Generator (SuperMini nRF52840, one reversible PCB for both hands)
 
   schematic -> netlist -> placement (keys copied from the old XIAO right half,
   free parts by simulated annealing) -> .kicad_pcb -> route_pcb.py
+build.py runs everything from the schematic to the checked fabrication files.
 
 Usage:
     python3 gen_pcb_roba.py              # place, write .kicad_pcb and roba.pretty
-    python3 gen_pcb_roba.py --route      # + routing (the saved one), repair, GND pour
-    ... --reroute                        # new routing by Freerouting instead (implies --route)
-    python3 gen_pcb_roba.py --drc        # + DRC with schematic parity (implies --route)
-    python3 gen_pcb_roba.py --fab        # + renders and fab/ (implies --drc)
+    python3 gen_pcb_roba.py --route      # + routing and GND pour, see route_pcb.py
+    ... --reroute                        # never the saved routing (implies --route)
     python3 gen_pcb_roba.py --pins       # place, then print a better GPIO map for
                                          #   GPIO_NETS in gen_schematic_roba.py
     ... --cost=hpwl                      # placement by wire length alone (comparison)
@@ -47,8 +46,8 @@ import numpy as np
 import pcbnew
 
 import route_pcb
-from route_pcb import (CLEARANCE, EDGE_CLEARANCE, GND, PCB_FILE, POWER_NETS, SIGNAL_WIDTH,
-                       VIA_DIAMETER, VIA_DRILL, mm, mm_to_nm, setup_design_rules, vec)
+from route_pcb import (CLEARANCE, EDGE_CLEARANCE, GND, LIVE_NETS, PCB_FILE, POWER_NETS, SIGNAL_WIDTH,
+                       VIA_DRILL, mm, mm_to_nm, setup_design_rules, vec)
 
 # ── Paths ──
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -62,8 +61,10 @@ OLD_PCB = os.path.join(HERE, "custom36_roba/roBa_R/roba_R.kicad_pcb")
 N_ROWS, N_COLS = 4, 5
 
 # ── SuperMini mechanics (mm) ──
-# 33 x 18 mm module; pin 1/24 is at the USB end.
+# 33 x 18 mm module with 13 holes per side. Pins 1 and 24 are the second ones from the USB
+# end, 25 (B-) and 26 (B+) the first ones: the supplied 13-pin headers fill all of them.
 SM_PIN_PITCH = 2.54
+SM_END_PAD = 1.5              # pads 25 and 26, smaller to stay EDGE_CLEARANCE from the edge
 SM_ROW_SPACING = 15.24
 SM_WIDTH = 18.0               # 17.8 mm module, rounded up
 # From the maker's board file, as the KiCad footprint
@@ -157,6 +158,12 @@ def add_smd(fp, number, x, y, w, h, layers, chamfer=None):
     fp.Add(pad)
 
 
+# Plated hole that joins the two sides of a part's pads. JLCPCB counts it as a component
+# hole: ring at least 0.18 mm, 0.25 mm recommended (2 layers, 1 oz;
+# jlcpcb.com/capabilities/pcb-capabilities)
+JOINT_DIAMETER = VIA_DRILL + 2 * 0.25
+
+
 def add_pth(fp, number, x, y, size, drill, shape=pcbnew.PAD_SHAPE_CIRCLE):
     pad = pcbnew.PAD(fp)
     pad.SetNumber(number)
@@ -244,11 +251,11 @@ def diode_footprint():
     for number, s in (("1", -1), ("2", 1)):
         for layers in (FRONT, BACK):
             add_smd(fp, number, s * 1.725, 0, 1.2, 0.95, layers)
-        add_pth(fp, number, s * 2.55, 0, VIA_DIAMETER, VIA_DRILL)
+        add_pth(fp, number, s * 2.55, 0, JOINT_DIAMETER, VIA_DRILL)
     for layer in (pcbnew.F_SilkS, pcbnew.B_SilkS):
         for y in (-0.8, 0.8):
-            add_line(fp, layer, -3.15, y, 1.1, y)
-        add_line(fp, layer, -3.15, -0.8, -3.15, 0.8)      # closed end = cathode
+            add_line(fp, layer, -3.25, y, 1.1, y)
+        add_line(fp, layer, -3.25, -0.8, -3.25, 0.8)      # closed end = cathode
         add_line(fp, layer, -0.55, -0.45, -0.55, 0.45, 0.2)
         for y in (-0.45, 0.45):                           # arrow towards the cathode
             add_line(fp, layer, -0.45, 0, 0.55, y)
@@ -257,10 +264,10 @@ def diode_footprint():
 
 
 def supermini_footprint():
-    """SuperMini nRF52840: 2 x 12 pins, 2.54 mm pitch, 15.24 mm rows.
+    """SuperMini nRF52840: 2 x 13 pins, 2.54 mm pitch, 15.24 mm rows.
 
     DIP numbering seen from F, USB up: 1-12 run down the left column, 13 is bottom
-    right and 24 is top right. That is a module on F with its parts up, and also a
+    right and 24 is top right, with 25 above 1 and 26 above 24 (USB end). That is a module on F with its parts up, and also a
     module on B with its parts facing the PCB.
     """
     fp = new_footprint("SuperMini_nRF52840_reversible")
@@ -270,6 +277,8 @@ def supermini_footprint():
         add_pth(fp, str(n), (-1 if left else 1) * SM_ROW_SPACING / 2,
                 SM_PIN1_Y + row * SM_PIN_PITCH, 1.7, 1.0,
                 pcbnew.PAD_SHAPE_RECT if n == 1 else pcbnew.PAD_SHAPE_CIRCLE)
+    for number, s in (("25", -1), ("26", 1)):
+        add_pth(fp, number, s * SM_ROW_SPACING / 2, SM_PIN1_Y - SM_PIN_PITCH, SM_END_PAD, 1.0)
     w = SM_WIDTH / 2
     for fab, silk in ((pcbnew.F_Fab, pcbnew.F_SilkS), (pcbnew.B_Fab, pcbnew.B_SilkS)):
         add_rect(fp, fab, -w, SM_TOP, w, SM_BOTTOM, 0.1)
@@ -277,15 +286,23 @@ def supermini_footprint():
         for x in (-w, w):
             add_line(fp, silk, x, SM_EDGE + 1.3, x, SM_BOTTOM)
         add_line(fp, silk, -w, SM_BOTTOM, w, SM_BOTTOM)
+        for x in (-4.2, 4.2):                             # arrows to the USB end
+            for side in (-0.8, 0.8):
+                add_line(fp, silk, x, NOTCH_END + 0.55, x + side, NOTCH_END + 1.55)
+            add_line(fp, silk, x - 0.8, NOTCH_END + 1.55, x + 0.8, NOTCH_END + 1.55)
     add_text(fp, "ANTENNA", 0, SM_BOTTOM - 1.5)
+    add_text(fp, "USB END", 0, NOTCH_END + 1.1)
+    # The last two lines lie under the battery cable's plug: read them before that
+    add_text(fp, "13-PIN HEADER", 0, NOTCH_END + 5.9)
+    add_text(fp, "IN ALL HOLES", 0, NOTCH_END + 7.5)
     for layer, hand, how in ((pcbnew.F_SilkS, "RIGHT HAND", "PARTS UP"),
                              (pcbnew.B_SilkS, "LEFT HAND", "PARTS DOWN")):
-        add_text(fp, hand, 0, NOTCH_END + 1.2, (layer,))
-        add_text(fp, how, 0, NOTCH_END + 2.8, (layer,))
+        add_text(fp, hand, 0, NOTCH_END + 2.7, (layer,))
+        add_text(fp, how, 0, NOTCH_END + 4.3, (layer,))
     return fp
 
 
-SM_TEXT_END = NOTCH_END + 3.4    # J2 stays below the text
+SM_TEXT_END = NOTCH_END + 3.4    # J2 and its cable stay below this
 
 
 def battery_footprint():
@@ -554,6 +571,23 @@ def add_antenna_keepout(board, x, y):
         board.Add(z)
 
 
+def add_hole_keepout(board, x, y):
+    """No tracks, vias or pour under the screw head or spacer of a case hole, either side."""
+    z = pcbnew.ZONE(board)
+    z.SetIsRuleArea(True)
+    z.SetZoneName("case hole")
+    z.SetDoNotAllowTracks(True)
+    z.SetDoNotAllowVias(True)
+    z.SetDoNotAllowCopperPour(True)
+    z.SetDoNotAllowPads(False)
+    z.SetDoNotAllowFootprints(False)
+    z.SetLayerSet(pcbnew.LSET.AllCuMask(2))
+    z.Outline().NewOutline()
+    for p in disc(x, y, HOLE_KEEPOUT, 48):
+        z.Outline().Append(vec(*p))
+    board.Add(z)
+
+
 # ── Netlist ──
 def read_netlist():
     """({(ref, pad): net}, {ref: (footprint, value, symbol id, not fitted)})"""
@@ -800,6 +834,9 @@ CAP_MAX_DIST = 5.0            # mm from capacitor VCC pad to the VCC pin it serv
 CAP_SERVES = {"C1": ("U1", "21"), "C2": ("J1", "4")}
 JST_CABLE = 4.0               # mm kept free in front of the battery socket
 SPACER_RADII = (3.5, 3.0, 2.6)   # M4 spacer or screw head on either side
+# Copper stays this far from the centre of a case hole: a screw head or nut (8 mm across
+# corners) that scratches the solder mask must not touch the battery.
+HOLE_KEEPOUT = 4.25
 QUARTERS = (0, 90, 180, 270)
 
 # Occupied area of the free parts, relative to the part
@@ -813,14 +850,15 @@ BODIES = {
 KEEP = {"J2": (108.13, 73.95, 0), "RSW1": (123.83, 57.80, 0), "C1": (120.23, 62.61, 90),
         "C2": (191.58, 130.51, 90)}
 # Optional parts on B: position, and occupied area relative to the part. Outside the
-# switch bodies, so that an iron reaches them on both hands; tracks: REWORK_TRACKS.
+# switch bodies, so that an iron reaches them on both hands.
 OPTION = {"Q1": ((116.0, 122.9, 90), rect(-2.45, -1.45, 2.45, 1.45)),
           "R1": ((113.4, 122.2, -90), rect(-1.3, -0.5, 1.3, 0.5)),
           "JP1": ((110.45, 122.4, 0), rect(-1.15, -0.75, 1.15, 0.75))}
 
 
-def place_holes(holes, pads, others, outline):
-    """Move each M4 hole as little as possible until its spacer clears all pads.
+def place_holes(holes, pads, live, others, outline):
+    """Move each M4 hole as little as possible until its spacer clears all pads, and
+    HOLE_KEEPOUT the live ones (battery and VCC); add_hole_keepout() does it for tracks.
 
     Where a full-size spacer finds no room within 5 mm, a smaller one is tried; the
     smallest still keeps the hole itself 0.5 mm away from copper.
@@ -833,6 +871,7 @@ def place_holes(holes, pads, others, outline):
 
         def fits(x, y, radius):
             return (all(disc_gap(x, y, radius, p) >= 0.1 for p in near)
+                    and all(disc_gap(x, y, HOLE_KEEPOUT, p) >= 0 for p in live)
                     and all(disc_gap(x, y, radius, p) >= 0.25 for p in others)
                     and edge_margin(outline, disc(x, y, 2.15)) >= 1.5)
         for radius in SPACER_RADII:
@@ -1070,16 +1109,18 @@ def generate_pcb(mode):
     edges = rounded_outline(outline_corners(ux, uy))
     outline = outline_polygon(edges)
     add_board_outline(board, edges)
-    pads = []
+    pads, live = [], []
     for fp in fixed:
         for pad, poly in zip(fp.Pads(), pad_polygons(fp)):
             pads.append(poly)
+            if pad_nets.get((fp.GetReference(), pad.GetNumber())) in LIVE_NETS:
+                live.append(poly)
             margin = edge_margin(outline, poly)
             if margin < EDGE_CLEARANCE:
                 raise SystemExit(f"{fp.GetReference()} pad {pad.GetNumber()} is {margin:.2f} mm "
                                  "from the board edge: adjust OUTLINE")
     print("  Case holes:")
-    holes = place_holes(old["holes"], pads, [u1_area, switch_area] + sockets, outline)
+    holes = place_holes(old["holes"], pads, live, [u1_area, switch_area] + sockets, outline)
     for i, (x, y) in enumerate(holes, 1):
         fp = pcbnew.FootprintLoad("/usr/share/kicad/footprints/MountingHole.pretty",
                                   "MountingHole_4.3mm_M4")
@@ -1090,6 +1131,7 @@ def generate_pcb(mode):
                          | pcbnew.FP_EXCLUDE_FROM_POS_FILES)
         board.Add(fp)
         fp.SetPosition(vec(x, y))
+        add_hole_keepout(board, x, y)
     blocks += [switch_area, u1_area] + sockets + pads + [disc(x, y, 4.55) for x, y in holes]
     for ref, (where, area) in OPTION.items():
         area = place(area, *where)
@@ -1121,19 +1163,18 @@ def main():
     route_pcb.wait_for_room()
     args = set(sys.argv[1:])
     mode = "hpwl" if "--cost=hpwl" in args else "full"
+    # KiCad writes everything in the order of its random ids; with a seed, the same input gives
+    # the same files, and so does Freerouting's input.
+    pcbnew.KIID.SeedGenerator(1)
     board, outline = generate_pcb(mode)
     if "--pins" in args:
         suggest_pins(board, outline, mode)
-    if not args & {"--route", "--reroute", "--drc", "--fab"}:
+    if not args & {"--route", "--reroute"}:
         return 0
     print("Routing...")
     open_items, vias, length = route_pcb.finish(outline, "--reroute" in args)
     print(f"  Routed: {open_items} open; besides GND {vias} vias and {length:.0f} mm")
-    ok = not args & {"--drc", "--fab"} or route_pcb.run_drc()
-    if ok and "--fab" in args:
-        print("Fabrication files...")
-        route_pcb.make_fab()
-    return 0 if ok else 1
+    return 1 if open_items else 0
 
 
 if __name__ == "__main__":

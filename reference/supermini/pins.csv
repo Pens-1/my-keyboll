@@ -1,0 +1,33 @@
+# SuperMini nRF52840 (Pro Micro nRF52840): the 26 holes of the two long sides, seen from the parts side, y down, mm.
+# connector,pin,x,y,drill,net
+# Facts read from the board file of a reverse-engineered copy of the module:
+#   https://github.com/sasodoma/nrf52840-promicro, commit fb046164890ad2034fc87daf87fb5a5bcb22dee3, KiCad/promicro.kicad_pcb
+# That repository states no licence, so none of its files are copied here, only these measured positions and net names.
+# USB is at the small-y end. TXD = P0.06 and RXD = P0.08 (nets of the nRF52840's pads L1 and N1 in the same file).
+# Used by check_reversible.py, not by the generators.
+J2,1,152.40,81.28,1.0,GND
+J2,2,152.40,83.82,1.0,TXD
+J2,3,152.40,86.36,1.0,RXD
+J2,4,152.40,88.90,1.0,GND
+J2,5,152.40,91.44,1.0,GND
+J2,6,152.40,93.98,1.0,P0.17
+J2,7,152.40,96.52,1.0,P0.20
+J2,8,152.40,99.06,1.0,P0.22
+J2,9,152.40,101.60,1.0,P0.24
+J2,10,152.40,104.14,1.0,P1.00
+J2,11,152.40,106.68,1.0,P0.11
+J2,12,152.40,109.22,1.0,P1.04
+J2,13,152.40,111.76,1.0,P1.06
+J3,13,167.64,81.28,1.0,VBAT
+J3,12,167.64,83.82,1.0,VBAT
+J3,11,167.64,86.36,1.0,GND
+J3,10,167.64,88.90,1.0,RESET
+J3,9,167.64,91.44,1.0,EXTVCC
+J3,8,167.64,93.98,1.0,P0.31
+J3,7,167.64,96.52,1.0,P0.29
+J3,6,167.64,99.06,1.0,P0.02
+J3,5,167.64,101.60,1.0,P1.15
+J3,4,167.64,104.14,1.0,P1.13
+J3,3,167.64,106.68,1.0,P1.11
+J3,2,167.64,109.22,1.0,P0.10
+J3,1,167.64,111.76,1.0,P0.09

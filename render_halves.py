@@ -7,7 +7,9 @@ models go onto a temporary copy, once as right half and once as left half.
 Usage: python3 render_halves.py    ->  right_half_top.png, left_half_top.png (as used),
                                        right_half_bottom.png, left_half_bottom.png,
                                        battery_option_empty.png (B side around SW21, Q1,
-                                       R1 and JP1), battery_option_fitted.png (with Q1, R1)
+                                       R1 and JP1), battery_option_fitted.png (with Q1, R1),
+                                       module_right.png, module_left.png (upper side at the
+                                       SuperMini, without parts)
 Not shown, because there is no model: key switches and caps, SuperMini module (only its
 pin headers are), slide switch SW21, battery connector J2, trackball sensor.
 """
@@ -80,7 +82,7 @@ def populate(hand):
               "SW_PUSH_1P1T_6x3.5mm_H4.3_APEM_MJTP1243", 0, (3.25, 0))
     for x in (-7.62, 7.62):
         add_model(board, parts["U1"], upper, f"{KICAD_FP}/Connector_PinHeader_2.54mm.pretty",
-                  "PinHeader_1x12_P2.54mm_Vertical", 0, (-x, 13.97))
+                  "PinHeader_1x13_P2.54mm_Vertical", 0, (-x, 13.97 + 2.54))
     return board
 
 
@@ -110,6 +112,8 @@ def main():
     # (the space keeps kicad-cli from taking the minus for an option)
     detail = ("--width", "1600", "--height", "1200", "--zoom", "5.2", "--pan", " -4.25,1.85,0")
     board = pcbnew.LoadBoard(PCB_FILE)
+    render(board, "module_right.png", "top", *detail[:4], "--zoom", "3.4", "--pan", "4.2,-3.4,0")
+    render(board, "module_left.png", "bottom", *detail[:4], "--zoom", "3.4", "--pan", " -4.2,-3.4,0")
     render(board, "battery_option_empty.png", "bottom", *detail)
     parts = {fp.GetReference(): fp for fp in board.GetFootprints()}
     # The library's pin 1 is on the left, Q1's and R1's seen from B as well

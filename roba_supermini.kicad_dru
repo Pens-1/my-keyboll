@@ -4,3 +4,6 @@
 (rule "thermal_spokes"
   (condition "A.Type == 'Zone'")
   (constraint min_resolved_spokes 1))
+(rule "power_width"
+  (condition "A.Type == 'Track' && A.NetClass == 'Power' && A.NetName != 'GND'")
+  (constraint track_width (min 0.4mm)))

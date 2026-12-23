@@ -8,7 +8,7 @@
       (property "Footprint" "" (at 0 0 0)
         (effects (font (size 1.27 1.27)) (hide yes)))
       (symbol "SuperMini_nRF52840_0_1"
-        (rectangle (start -7.6200 -15.2400) (end 7.6200 15.2400)
+        (rectangle (start -7.6200 -17.7800) (end 7.6200 15.2400)
           (stroke (width 0)) (fill (type background)))
         (pin bidirectional line (at -10.1600 13.9700 0) (length 2.5400)
           (name "P0.06" (effects (font (size 1.016 1.016))))
@@ -82,6 +82,12 @@
         (pin passive line (at 10.1600 -13.9700 180) (length 2.5400)
           (name "BATIN" (effects (font (size 1.016 1.016))))
           (number "24" (effects (font (size 1.016 1.016)))))
+        (pin passive line (at -10.1600 -16.5100 0) (length 2.5400)
+          (name "B-" (effects (font (size 1.016 1.016))))
+          (number "25" (effects (font (size 1.016 1.016)))))
+        (pin passive line (at 10.1600 -16.5100 180) (length 2.5400)
+          (name "B+" (effects (font (size 1.016 1.016))))
+          (number "26" (effects (font (size 1.016 1.016)))))
       )
     )
     (symbol "Trackball_Sensor"

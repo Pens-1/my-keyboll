@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """両用基板が、右手（F 面が上）と左手（裏返して B 面が上）の両方で成り立つかの確かめ（読むだけ）。
 生成器（gen_pcb_roba.py・route_pcb.py）の関数は使わない。比べる相手は、旧基板 roBa_R / roBa_L、
-marbastlib の Choc V2 ソケット（reference/marbastlib）、KiCad 付属の MSK12C02 と JST PH の足型、
+marbastlib の Choc V2 ソケット（reference/marbastlib）、SuperMini の 26 個の穴
+（reference/supermini）、KiCad 付属の MSK12C02 と JST PH の足型、
 回路図のネットリスト、下に書いた部品の寸法とピンの並び。
   1. キー: 中心（右 = 旧右基板、左 = 旧左基板の 20 キー）、向き、行と列
   2. ソケット: 穴とパッドが、ソケット側から見て marbastlib の足型に合うか
@@ -12,6 +13,7 @@ marbastlib の Choc V2 ソケット（reference/marbastlib）、KiCad 付属の 
   7. 部品どうしの当たり: 左右それぞれ、上の面と下の面で、一番せまいすき間
   8. 後付けの MOSFET（Q1・R1・JP1、全部 B 面）: 足型の向き、つなぎ方、
      付ける・付けない と SW21 の入・切 の全部の組み合わせで電池がショートしないこと
+  9. 取り付け穴（H1〜H6）のまわりの銅と、めっき穴の輪の幅
 使い方: python3 -B check_reversible.py [基板のパス]   （NG があれば終了コード 1）
 書き方は電装の logger-ext/verify.py（OK / NG の行、最後に全体の合否）にそろえた。
 """
@@ -38,9 +40,12 @@ KICAD_FP = "/usr/share/kicad/footprints"
 CHOC_PINS = [(-5.0, 3.8), (0.0, 5.9)]
 KEY_TURN = 180          # 足型の向き: 参照の足型はソケットが下（y 正）、この基板は上
 MIN_GAP = 0.2           # 部品どうしのすき間の下限
-# SuperMini nRF52840 の足。部品面から見て USB が上、上から下へ
-SM_LEFT = "P0.06 P0.08 GND GND P0.17 P0.20 P0.22 P0.24 P1.00 P0.11 P1.04 P1.06".split()
-SM_RIGHT = "BATIN GND RST VCC P0.31 P0.29 P0.02 P1.15 P1.13 P1.11 P0.10 P0.09".split()
+# モジュールの基板データのネット名 -> 回路図の U1 のピン名（同じ名前の物は書かない）
+SM_NAMES = {"TXD": "P0.06", "RXD": "P0.08", "EXTVCC": "VCC", "RESET": "RST", "VBAT": "BATIN"}
+# JLCPCB の下限（jlcpcb.com/capabilities/pcb-capabilities、2 層 1 oz）
+JLC_RING, JLC_EDGE = 0.18, 0.2           # めっき穴の輪（推奨 0.25）、銅から外形
+HOLE_KEEPOUT = 4.25                      # 取り付け穴の中心から銅まで（M4 のナットの角まで 4.05）
+LIVE = ("/BATT", "/BATIN", "/SWON", "/GATE", "VCC")
 # メーカーの基板データ由来の寸法（1 番ピンの中心から。github.com/Silico-Biomancer/supermini-nrf52840-kicad）
 SM_PCB, SM_USB, SM_END, SM_HALF = 4.03, 4.55, 1.05, 9.02     # 端 / USB の先 / 12 番から反対の端 / 半幅
 # USB の金属の外形（1 番ピンの中心から見て USB 側が負）。2 つの足型と GCT USB4105 の長さ 7.35 の大きい方を取る
@@ -150,6 +155,78 @@ def edge_gap(board, pad):
     pad.TransformShapeToPolygon(shape, F, 0, 5000, pcbnew.ERROR_OUTSIDE)
     pts = [shape.Outline(0).CPoint(i) for i in range(shape.Outline(0).PointCount())]
     return mm(min(line.CSegment(i).Distance(p) for i in range(line.SegmentCount()) for p in pts))
+
+
+def header(b, u1, module, top, want_net):
+    """13 本のピンヘッダを 1 穴ずらして挿せるか。ピン（0.64 mm 角）は、穴に入るか、基板の外に出るか、基板に当たる"""
+    board = pcbnew.SHAPE_POLY_SET()
+    b.GetBoardPolygonOutlines(board)
+    cx = mm(u1.GetPosition().x)
+    for step, way in ((1, "アンテナ側"), (-1, "USB 側")):
+        stop, outside, wrong = 0, [], []
+        for x, y, name in module:
+            at = pcbnew.VECTOR2I(pcbnew.FromMM(cx + x), pcbnew.FromMM(top + y + 2.54 * step))
+            hole = [p for p in u1.Pads() if (p.GetPosition() - at).EuclideanNorm() < 50000]
+            if hole:
+                nets = {"GND": {"GND"}, "BATIN": {"/BATIN"}}.get(name) or want_net.get(name, {None})
+                if not any(same_net(hole[0].GetNetname(), w) for w in nets) and {name, hole[0].GetNetname()} & {"GND", "BATIN", "/BATIN", "VCC"}:
+                    wrong.append(f"{name} が {hole[0].GetNetname() or 'なし'}")
+            elif board.Collide(at, pcbnew.FromMM(0.32)):
+                stop += 1
+            else:
+                outside.append(mm(board.Outline(0).Distance(at)))
+        if step == 1:
+            check(stop == 2, f"13 ピンのヘッダを{way}へ 1 穴ずらすと、左右 1 本ずつが基板に当たって挿さらない（当たる本数 {stop}）")
+        elif stop:
+            check(True, f"13 ピンのヘッダを{way}へ 1 穴ずらすと、{stop} 本が基板に当たって挿さらない")
+        else:
+            print(f"注意 13 ピンのヘッダを{way}へ 1 穴ずらすと、端の {len(outside)} 本が基板の外（縁から {min(outside, default=0):.2f} mm）に出て、挿せてしまう。"
+                  f"そのときの電源まわりの間違い: {'、'.join(wrong)}")
+
+
+def case_holes(b, part):
+    """== 9. ねじ・ナット・スペーサーが下の塗膜を傷つけても、電源の銅に触れないこと"""
+    print("== 9. 取り付け穴のまわりの銅と、めっき穴の輪")
+    live, other, pads, pour = [], [], [], []
+    near = {}
+    for r, f in sorted(part.items()):
+        if r[0] != "H":
+            continue
+        c = f.GetPosition()
+        disc = pcbnew.SHAPE_CIRCLE(c, pcbnew.FromMM(HOLE_KEEPOUT) - 1000)
+        for t in b.GetTracks():
+            net, what = t.GetNetname(), "ビア" if t.GetClass() == "PCB_VIA" else b.GetLayerName(t.GetLayer())
+            d = mm(pcbnew.SEG(t.GetStart(), t.GetEnd()).Distance(c)) - mm(t.GetWidth(F) if what == "ビア" else t.GetWidth()) / 2
+            if net in LIVE:
+                near[r] = min(near.get(r, (99, "")), (d, net))
+            if d < HOLE_KEEPOUT - 0.001:
+                (live if net in LIVE else other).append((r, net, what, round(d, 2)))
+        for p in b.GetPads():
+            for layer in (F, B):
+                if p.GetParentFootprint() is not f and p.IsOnLayer(layer) and p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH \
+                        and p.GetEffectiveShape(layer).Collide(disc, 0):
+                    who = (r, f"{p.GetParentFootprint().GetReference()}.{p.GetNumber() or '固定用'}", p.GetNetname() or "ネットなし", b.GetLayerName(layer))
+                    (live if p.GetNetname() in LIVE else pads).append(who)
+        for z in b.Zones():
+            if not z.GetIsRuleArea() and z.GetFilledPolysList(z.GetLayer()).Collide(disc, 0):
+                pour.append((r, z.GetNetname(), b.GetLayerName(z.GetLayer())))
+    report(live, f"H1〜H6 の中心から {HOLE_KEEPOUT} mm 以内に BATT・BATIN・SWON・GATE・VCC の銅なし（両面。一番近い線: "
+           + "、".join(f"{r} {n.strip('/')} {d:.2f}" for r, (d, n) in sorted(near.items())) + "）")
+    report(other, "同じ範囲に、ほかの信号と GND の線・ビアもなし")
+    report(pour, "同じ範囲に GND のベタもなし（両面）")
+    print("      同じ範囲に残るパッド: " + ("、".join(sorted({f"{r} {w}（{n}、{l}）" for r, w, n, l in pads})) or "なし"))
+    b.BuildConnectivity()
+    left = b.GetConnectivity().GetUnconnectedCount(False)
+    check(left == 0, f"全部のネットが 1 つながり（GND も。未接続 {left}）")
+    rings = {}
+    for p in b.GetPads():
+        if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH:
+            ring = mm(min(p.GetSize().x, p.GetSize().y) - p.GetDrillSize().x) / 2
+            key = p.GetParentFootprint().GetReference().rstrip("0123456789") + f" 穴 {mm(p.GetDrillSize().x):.2f}"
+            rings[key] = min(ring, rings.get(key, 9))
+    check(min(rings.values()) >= JLC_RING, f"部品のめっき穴の輪 {JLC_RING} mm 以上（JLCPCB の下限。推奨 0.25）: " + "、".join(f"{k} 輪 {v:.2f}" for k, v in sorted(rings.items())))
+    size = {(mm(t.GetDrillValue()), mm(t.GetWidth(F))) for t in b.GetTracks() if t.GetClass() == "PCB_VIA"}
+    check(all(d >= 0.2 and w - d >= 0.15 for d, w in size), "ビア（穴 / 外径）: " + "、".join(f"{d:.2f} / {w:.2f}" for d, w in sorted(size)) + " mm")
 
 
 def option_shapes(fp, put):
@@ -563,30 +640,38 @@ def main():
     for (r, p), (net, fn) in N.items():
         if r == "U1":
             want_net.setdefault(fn, set()).add(net)
-    module = [(-7.62, 2.54 * i, n) for i, n in enumerate(SM_LEFT)] + [(7.62, 2.54 * i, n) for i, n in enumerate(SM_RIGHT)]
+    with open(f"{HERE}/reference/supermini/pins.csv", encoding="utf-8") as f:
+        rows = [r.strip().split(",") for r in f if not r.startswith("#")]
+    x_mid, y_top = sum(float(r[2]) for r in rows) / len(rows), min(float(r[3]) for r in rows)
+    module = [(float(r[2]) - x_mid, float(r[3]) - y_top, SM_NAMES.get(r[5], r[5])) for r in rows]     # USB の側の穴が y = 0
+    check(len(module) == 26 and abs(max(y for _, y, _ in module) - 2.54 * 12) < 0.01, "照合先のモジュールの穴は 13 × 2 個、2.54 mm おき")
     u1 = part["U1"]
+    pin1_y = next(p.GetPosition().y for p in u1.Pads() if p.GetNumber() == "1")
 
     def mismatches(view, parts_up):
         """実物の足を穴に重ねて、ネットの違う足を返す。部品面を下にすると、上から見て左右が逆になる"""
-        top = min(view.pt(p.GetPosition())[1] for p in u1.Pads())
+        top = mm(pin1_y) - 2.54                            # 1 番ピンの隣（USB 側）の穴
         cx = view.pt(u1.GetPosition())[0]
         out = []
         for x, y, name in module:
             x = x if parts_up else -x
             hit = [p for p in u1.Pads() if math.dist(view.pt(p.GetPosition()), (cx + x, top + y)) < 0.05]
-            nets = want_net.get(name, {None})
+            nets = {"GND": {"GND"}, "BATIN": {"/BATIN"}}.get(name) or want_net.get(name, {None})
             if len(hit) != 1 or not any(same_net(hit[0].GetNetname(), w) for w in nets):
                 out.append((name, hit[0].GetNetname() if hit else "穴なし"))
         return out
-    report(mismatches(views[0], True), "右手: 部品面を上にして、24 本とも回路図どおり")
-    report(mismatches(views[1], False), "左手: 部品面を基板側にして、24 本とも回路図どおり")
+    report(mismatches(views[0], True), "右手: 部品面を上にして、26 本とも回路図どおり")
+    report(mismatches(views[1], False), "左手: 部品面を基板側にして、26 本とも回路図どおり")
     wrong = mismatches(views[1], True)
     check(len(wrong) > 10, f"（この確かめが効くことの確認）左手で部品面を上にすると {len(wrong)} 本が合わない")
-    out = mm(b.GetBoardEdgesBoundingBox().GetTop() + pcbnew.FromMM(0.05) - min(p.GetPosition().y for p in u1.Pads())) + SM_USB
+    ends = {p.GetNumber(): p for p in u1.Pads() if p.GetNumber() in ("25", "26")}
+    check([ends[n].GetNetname() if n in ends else None for n in ("25", "26")] == ["GND", "/BATIN"], "USB 側の端の穴: 1 番の隣（25 = B-）= GND、24 番の隣（26 = B+）= BATIN")
+    header(b, u1, module, mm(pin1_y) - 2.54, want_net)
+    out = mm(b.GetBoardEdgesBoundingBox().GetTop() + pcbnew.FromMM(0.05) - pin1_y) + SM_USB
     check(0.5 <= out <= 1.0, f"USB の先が基板の縁から {out:.2f} mm 出る（モジュールの基板は {out - SM_USB + SM_PCB:.2f} mm）")
     board = pcbnew.SHAPE_POLY_SET()
     b.GetBoardPolygonOutlines(board)
-    cx, y1 = mm(u1.GetPosition().x), min(mm(p.GetPosition().y) for p in u1.Pads())
+    cx, y1 = mm(u1.GetPosition().x), mm(pin1_y)
 
     def solid(dx, dy):
         return board.Contains(pcbnew.VECTOR2I(pcbnew.FromMM(cx + dx), pcbnew.FromMM(y1 + dy)))
@@ -602,8 +687,20 @@ def main():
     rear = min(reach(SHELL_HALF * k / 20, SHELL_REAR, 0, 1) for k in range(-20, 21))
     check(min(sides) >= 0.5 and rear >= 0.4 and abs(sides[0] - sides[1]) <= 0.02,
           f"切り欠き: USB の金属（幅 9.0 × 長さ {SHELL_REAR - SHELL_FRONT:.1f} mm）とのすき間 左 {sides[0]:.2f}・右 {sides[1]:.2f}・奥 {rear:.2f} mm、左右対称")
-    ring = min(edge_gap(board, p) for p in u1.Pads() if p.GetNumber() in ("1", "2", "23", "24"))
-    check(ring >= 0.5, f"切り欠きとピン 1・2・23・24 の銅の間 {ring:.2f} mm")
+    ring = min(edge_gap(board, p) for p in u1.Pads() if p.GetNumber() in ("1", "2", "23", "24", "25", "26"))
+    check(ring >= 0.5, f"切り欠き・縁と ピン 1・2・23・24・25・26 の銅の間 {ring:.2f} mm（JLCPCB の下限 {JLC_EDGE}）")
+    # 切り欠きの両側の腕: 端の穴の高さでの幅と、穴のまわりに残る材料
+    line = board.Outline(0)
+    wall = min((mm(min(line.CSegment(i).Distance(p.GetPosition()) for i in range(line.SegmentCount()))) - mm(p.GetDrillSize().x) / 2
+                for p in ends.values()), default=0)
+    arm = []
+    for s in (-1, 1):
+        inside = [k / 100 for k in range(1200) if solid(s * k / 100, -2.54)]
+        arm.append(max(inside) - min(inside) if inside else 0)
+    check(wall >= 0.5 and min(arm) >= 3, f"切り欠きの両側の腕の幅 {arm[0]:.2f}・{arm[1]:.2f} mm、端の穴の縁から外形まで一番薄い所 {wall:.2f} mm")
+    for layer, face in ((F, pcbnew.F_SilkS), (B, pcbnew.B_SilkS)):
+        words = {t.GetText() for t in u1.GraphicalItems() if t.GetClass() == "PCB_TEXT" and t.GetLayer() == face}
+        check({"USB END", "13-PIN HEADER", "IN ALL HOLES"} <= words, f"{b.GetLayerName(layer)[0]} 面に USB の側と「13-PIN HEADER IN ALL HOLES」の文字")
 
     # ---- 6. そのほか
     print("== 6. センサ・小物・アンテナ・線")
@@ -659,6 +756,8 @@ def main():
     tracks = [t for t in b.GetTracks() if t.GetClass() == "PCB_TRACK"]
     thin = min((mm(t.GetWidth()) for t in tracks), default=0)
     check(tracks and thin >= 0.1999, f"配線の一番細い所 {thin:.3f} mm ≥ 0.2 mm（{len(tracks)} 本）")
+    narrow = {n: min(mm(t.GetWidth()) for t in tracks if t.GetNetname() == n) for n in LIVE if n != "/GATE"}
+    check(min(narrow.values()) >= 0.3999, "電源の線の一番細い所: " + "、".join(f"{n.strip('/')} {w:.2f}" for n, w in narrow.items()) + " mm（0.4 以上）")
     slots = [(f.GetReference(), p.GetNumber()) for f in b.GetFootprints() for p in f.Pads()
              if p.HasHole() and p.GetDrillSize().x != p.GetDrillSize().y]
     report(slots, "長穴なし（めっきあり・なしとも。JLCPCB の下限はめっきあり 0.5 mm）")
@@ -668,6 +767,7 @@ def main():
     report(sorted(set(small)), "シルクの文字は全部 高さ 1.0 mm・線 0.15 mm 以上")
     collisions(b, part, keys, socket)
     option(b, part, lever, N)
+    case_holes(b, part)
     print("== " + ("全部 OK" if ok_all else "NG あり"))
     sys.exit(0 if ok_all else 1)
 

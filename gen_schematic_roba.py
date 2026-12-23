@@ -14,7 +14,8 @@ flipped, B side up. Nothing is selected by jumpers:
 ZMK builds the left and right firmware separately, so no pin detects the side.
 
 Components (per half):
-  U1         : SuperMini nRF52840 (2 x 12 pins, 2.54 mm)
+  U1         : SuperMini nRF52840 (2 x 13 pins, 2.54 mm). Pins 25 and 26 are
+               the module's B- and B+ holes at the USB end
   J1         : trackball sensor board, 7 pins, same order as the old roBa
   J2         : battery, JST PH 2-pin
   SW21       : battery power switch, MSK-12C02. Common (pin 2) = BATT = J2+,
@@ -54,13 +55,16 @@ def uid():
 
 # ─── GPIO map ────────────────────────────────────────────────────────────────
 # U1 pin -> port. DIP numbering, component side up, USB at the top:
-# 1-12 down the left column, 13 bottom right, 24 top right.
+# 1-12 down the left column, 13 bottom right, 24 top right. The module has one more hole
+# at the USB end of each column: 25 (B-) next to pin 1, 26 (B+) next to pin 24.
 U1_PORTS = {
     1: "P0.06", 2: "P0.08", 3: "GND", 4: "GND", 5: "P0.17", 6: "P0.20",
     7: "P0.22", 8: "P0.24", 9: "P1.00", 10: "P0.11", 11: "P1.04", 12: "P1.06",
     13: "P0.09", 14: "P0.10", 15: "P1.11", 16: "P1.13", 17: "P1.15", 18: "P0.02",
     19: "P0.29", 20: "P0.31", 21: "VCC", 22: "RST", 23: "GND", 24: "BATIN",
+    25: "B-", 26: "B+",
 }
+U1_NETS = {"GND": "GND", "VCC": "VCC", "RST": "RST", "BATIN": "BATIN", "B-": "GND", "B+": "BATIN"}
 # Chosen for short routing (gen_pcb_roba.py --pins). Limits:
 #   - pins 13/14 (P0.09/P0.10) are the NFC pins: not used
 #   - SCLK/SDIO only on FAST_PINS; the other ports are low-frequency I/O
@@ -104,8 +108,9 @@ N_ROWS, N_COLS = 4, 5
 # ─── Coordinate helpers ──────────────────────────────────────────────────────
 def u1_pin(n):
     """(x, y, left?) of a U1 pin tip on the sheet."""
-    left = n <= 12
-    y = U1_Y - SM_Y0 + (n - 1 if left else n - 13) * SM_STEP
+    left = n <= 12 or n == 25
+    row = 12 if n > 24 else (n - 1) % 12
+    y = U1_Y - SM_Y0 + row * SM_STEP
     return U1_X + (-SM_PX if left else SM_PX), y, left
 
 def box_pin_y(n, count):
@@ -167,7 +172,8 @@ def footprint_of(ref):
 # ─── Library symbol definitions ──────────────────────────────────────────────
 def lib_supermini():
     bh = SM_Y0 + SM_STEP / 2
-    ptype = {"GND": "power_in", "VCC": "power_out", "BATIN": "passive", "RST": "passive"}
+    ptype = {"GND": "power_in", "VCC": "power_out", "BATIN": "passive", "RST": "passive",
+             "B-": "passive", "B+": "passive"}
     L = ['    (symbol "roba:SuperMini_nRF52840"\n'
          '      (in_bom yes) (on_board yes)\n'
          '      (property "Reference" "U" (at 0 0 0)\n'
@@ -177,7 +183,7 @@ def lib_supermini():
          '      (property "Footprint" "" (at 0 0 0)\n'
          '        (effects (font (size 1.27 1.27)) (hide yes)))\n'
          '      (symbol "SuperMini_nRF52840_0_1"\n'
-         f'        (rectangle (start {-SM_BW:.4f} {-bh:.4f}) (end {SM_BW:.4f} {bh:.4f})\n'
+         f'        (rectangle (start {-SM_BW:.4f} {-bh - SM_STEP:.4f}) (end {SM_BW:.4f} {bh:.4f})\n'
          '          (stroke (width 0)) (fill (type background)))\n']
     for n, port in U1_PORTS.items():
         x, y, left = u1_pin(n)
@@ -430,7 +436,7 @@ def inst(lib_id, ref, value, x, y, rot=0, ref_dy=-2.54, val_dy=2.54,
 
 # ─── Main generate ───────────────────────────────────────────────────────────
 def generate():
-    used = [p for p in GPIO_NETS if U1_PORTS[p] in ("P0.09", "P0.10", "GND", "VCC", "RST", "BATIN")]
+    used = [p for p in GPIO_NETS if U1_PORTS[p] in ("P0.09", "P0.10", *U1_NETS)]
     slow = [p for p, net in GPIO_NETS.items() if net in ("SCLK", "SDIO") and p not in FAST_PINS]
     if used or slow or len(set(GPIO_NETS.values())) != N_ROWS + N_COLS + 4:
         raise SystemExit(f"bad GPIO_NETS: reserved pins {used}, slow SPI pins {slow}")
@@ -478,10 +484,9 @@ def generate():
     # ── U1 ───────────────────────────────────────────────────────────────────
     bh = SM_Y0 + SM_STEP / 2
     P.append(inst("roba:SuperMini_nRF52840", "U1", "SuperMini_nRF52840",
-                  U1_X, U1_Y, ref_dy=-(bh + 2.0), val_dy=(bh + 1.5)))
+                  U1_X, U1_Y, ref_dy=-(bh + 2.0), val_dy=(bh + SM_STEP + 1.5)))
     for n, port in U1_PORTS.items():
-        special = port if port in ("GND", "VCC", "RST", "BATIN") else None
-        connect(*u1_pin(n), special or GPIO_NETS.get(n))
+        connect(*u1_pin(n), U1_NETS.get(port) or GPIO_NETS.get(n))
 
     # ── J1, J2, SW21 ─────────────────────────────────────────────────────────
     for lib, ref, value, x, y, pins in (

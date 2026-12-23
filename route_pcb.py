@@ -3,15 +3,22 @@
 Routing, ground pour, DRC and fabrication files for roba_supermini.kicad_pcb.
 Used by gen_pcb_roba.py; the placement is final before anything here runs.
 
-  DSN -> Freerouting (several net orders, best result) -> SES -> repair of narrow
-  tracks -> GND pour on both layers with stitching vias -> DRC with schematic parity
+  DSN -> Freerouting -> SES -> repair of narrow tracks -> GND pour on both layers with
+  stitching vias -> DRC with schematic parity; again with another net order until all passes
 
-The saved SES is a good result and is used again (keep_routing); it is from the board
-before Q1, R1 and JP1, whose tracks are in REWORK. --reroute starts Freerouting.
+All constraints are rules, no track is placed by hand: the areas around the case holes and
+the antenna are rule areas on the board, the outline with the USB notch becomes a wall in
+the DSN, and the widths are net classes (setup_design_rules, export_dsn, RULES).
+
+The passing tracks are saved in roba_supermini.tracks.csv with a fingerprint of the DSN.
+While placement, nets and rules stay the same they are used again, so that a build gives
+the same board every time (Freerouting stops by time and may not). Any change of them
+starts Freerouting by itself; --reroute forces it.
 
 The flow follows the electrical team's boards (27pro-denso/hardware); functions
 taken from there name their source.
 """
+import hashlib
 import json
 import math
 import os
@@ -19,18 +26,21 @@ import random
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
 from collections import Counter
 
+import numpy as np
 import pcbnew
+
+import grid_router
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = "roba_supermini"
 PCB_FILE = os.path.join(HERE, f"{NAME}.kicad_pcb")
-DSN_FILE = os.path.join(HERE, f"{NAME}.dsn")
-SES_FILE = os.path.join(HERE, f"{NAME}.ses")
+TRACKS_FILE = os.path.join(HERE, f"{NAME}.tracks.csv")
 LOG_FILE = os.path.join(HERE, "freerouting.log")
 DRC_FILE = os.path.join(HERE, "drc-report.txt")
 FAB_DIR = os.path.join(HERE, "fab")
@@ -40,6 +50,7 @@ FREEROUTING_JAVA = os.path.expanduser("~/.local/share/freerouting/jdk-25.0.4.1+1
 # ── Design rules (mm) ──
 SIGNAL_WIDTH = 0.25
 POWER_WIDTH = 0.5
+POWER_MIN_WIDTH = 0.4         # battery and VCC
 MIN_WIDTH = 0.2
 CLEARANCE = 0.2
 VIA_DIAMETER, VIA_DRILL = 0.6, 0.3
@@ -48,8 +59,14 @@ HOLE_CLEARANCE = 0.25
 # Freerouting necks tracks down to 75 % at tight pads and gets much worse results
 # without that. Routing signals this wide keeps the necks at MIN_WIDTH or more.
 ROUTING_WIDTH = max(SIGNAL_WIDTH, MIN_WIDTH / 0.75 + 0.002)
+POWER_ROUTING_WIDTH = max(POWER_WIDTH, POWER_MIN_WIDTH / 0.75 + 0.002)
+TRIES = 6                     # net orders
 POWER_NETS = ["VCC", "/BATIN", "/BATT", "/SWON"]
-GND = "GND"                   # carried by the pour, never given to Freerouting
+LIVE_NETS = POWER_NETS + ["/GATE"]       # never near a case hole, see place_holes()
+GND = "GND"                   # carried by the pour ...
+# ... but all its pads are also joined by signal tracks, under another name because GND is
+# in the Power class. Otherwise the tracks of the other nets can cut the pour in two.
+GND_TRACKS = "GND_TRACKS"
 STITCH_PITCH = 5.0
 COPPER = (pcbnew.F_Cu, pcbnew.B_Cu)
 
@@ -133,7 +150,7 @@ def keepout_wall(board, a, b, half_width):
     return zone
 
 
-def export_dsn(outline, path=DSN_FILE, shuffle=0):
+def export_dsn(outline, path, shuffle=0):
     """Export the DSN from a copy of the board prepared for Freerouting.
 
     - Freerouting 2.5.0 leaves nets unrouted inside this concave outline, even a
@@ -142,10 +159,10 @@ def export_dsn(outline, path=DSN_FILE, shuffle=0):
     - The exporter grows unplated holes by the board's hole clearance and
       Freerouting adds the netclass clearance on top, so only the part that the
       netclass does not cover is set here.
-    - Signals are routed at ROUTING_WIDTH; import_ses() narrows them again.
-    - GND pads have no net here, so they stay obstacles but are not routed.
-    - shuffle > 0 reorders the nets: Freerouting always gives the same answer for the
-      same file. From dash-mini-v2/placement/v2/fr4.py, export_dsn() / FR_SHUFFLE.
+    - Tracks are routed at (POWER_)ROUTING_WIDTH; import_ses() narrows them again.
+    - GND is routed as a signal called GND_TRACKS, see there.
+    - The power nets come first: they are wide. shuffle > 0 reorders the rest, for another
+      result. From dash-mini-v2/placement/v2/fr4.py, export_dsn() / FR_SHUFFLE.
     """
     board = pcbnew.LoadBoard(PCB_FILE)
     for d in [d for d in board.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]:
@@ -168,26 +185,30 @@ def export_dsn(outline, path=DSN_FILE, shuffle=0):
     for a, b in zip(outline, outline[1:] + outline[:1]):
         board.Add(keepout_wall(board, a, b, wall))
     extra = HOLE_CLEARANCE - CLEARANCE + 0.02
+    gnd = pcbnew.NETINFO_ITEM(board, GND_TRACKS)
+    board.Add(gnd)
     for pad in board.GetPads():
         if pad.GetNetname() == GND:
-            pad.SetNetCode(0)
+            pad.SetNet(gnd)
     ds = board.GetDesignSettings()
     ds.m_HoleClearance = mm_to_nm(extra)
     ds.m_NetSettings.GetDefaultNetclass().SetTrackWidth(mm_to_nm(ROUTING_WIDTH))
+    ds.m_NetSettings.GetNetClassByName("Power").SetTrackWidth(mm_to_nm(POWER_ROUTING_WIDTH))
     if not pcbnew.ExportSpecctraDSN(board, path):
         raise SystemExit("DSN export failed")
+    with open(path) as f:
+        text = f.read()
+    blocks = list(re.finditer(r'\(net \S+\s*\(pins[^)]*\)\s*\)', text))
+    order = [m.group(0) for m in blocks]
     if shuffle:
-        with open(path) as f:
-            text = f.read()
-        blocks = list(re.finditer(r'\(net \S+\s*\(pins[^)]*\)\s*\)', text))
-        order = [m.group(0) for m in blocks]
         random.Random(shuffle).shuffle(order)
-        out, last = [], 0
-        for m, block in zip(blocks, order):
-            out += [text[last:m.start()], block]
-            last = m.end()
-        with open(path, "w") as f:
-            f.write("".join(out) + text[last:])
+    order.sort(key=lambda block: block.split()[1] not in POWER_NETS)     # stable
+    out, last = [], 0
+    for m, block in zip(blocks, order):
+        out += [text[last:m.start()], block]
+        last = m.end()
+    with open(path, "w") as f:
+        f.write("".join(out) + text[last:])
 
 
 # ── Freerouting ──
@@ -221,132 +242,168 @@ def import_ses(ses):
     board = pcbnew.LoadBoard(PCB_FILE)
     for t in list(board.GetTracks()):
         board.Delete(t)
+    with open(ses) as f:
+        text = f.read()
+    with open(ses, "w") as f:
+        f.write(text.replace(GND_TRACKS, GND))
     if not pcbnew.ImportSpecctraSES(board, ses):
         raise SystemExit("SES import failed")
     for t in board.GetTracks():
-        if t.Type() == pcbnew.PCB_TRACE_T and \
-                abs(t.GetWidth() - mm_to_nm(ROUTING_WIDTH)) < mm_to_nm(0.002):
-            t.SetWidth(mm_to_nm(SIGNAL_WIDTH))
+        for routed, width in ((ROUTING_WIDTH, SIGNAL_WIDTH), (POWER_ROUTING_WIDTH, POWER_WIDTH)):
+            if t.Type() == pcbnew.PCB_TRACE_T and abs(mm(t.GetWidth()) - routed) < 0.002:
+                t.SetWidth(mm_to_nm(width))
     board.BuildConnectivity()
     return board
 
 
 def statistics(board):
-    """(open connections besides GND, vias, track length in mm)"""
-    gnd = board.FindNet(GND)
+    """(open connections, vias and track length besides GND)"""
     tracks = [t for t in board.GetTracks() if t.GetNetname() != GND]
     vias = sum(t.Type() == pcbnew.PCB_VIA_T for t in tracks)
     length = sum(mm(t.GetLength()) for t in tracks if t.Type() == pcbnew.PCB_TRACE_T)
-    # GND has no copper before the pour: leave its pads out of the count
-    pads = [p for p in board.GetPads() if p.GetNetname() == GND]
-    for p in pads:
-        p.SetNetCode(0)
     board.BuildConnectivity()
-    open_items = board.GetConnectivity().GetUnconnectedCount(False)
-    for p in pads:
-        p.SetNet(gnd)
-    board.BuildConnectivity()
-    return open_items, vias, length
+    return board.GetConnectivity().GetUnconnectedCount(False), vias, length
 
 
-def route(outline, tries=4):
-    """Freerouting with one net order after the other, until one leaves nothing open and
-    no track under MIN_WIDTH, and the GND pour in one piece. Otherwise the best of them;
-    DSN and SES of it are kept. The board comes back with the pour.
+def repair(board, rounds=12):
+    """Tracks that the DRC objects to (too narrow, too close, loose ends) are taken out, and
+    everything that is open is routed again with the widths of the rules (grid_router).
+    A net without a way through pushes others aside; they are routed again in the next round.
+    Returns the nets that stay open."""
+    rules = sys.modules[__name__]
+    open_nets = []
+    for _ in range(rounds):
+        save(board)
+        tracks = {t.m_Uuid.AsString(): t for t in board.GetTracks()}
+        bad = {}
+        for v in drc_report()["violations"]:
+            mine = [tracks[i["uuid"]] for i in v["items"] if i["uuid"] in tracks]
+            if mine:
+                t = min(mine, key=lambda t: t.GetLength())
+                bad[t.m_Uuid.AsString()] = t
+        cut = {t.GetNetname() for t in bad.values()}
+        for t in bad.values():
+            board.Delete(t)
+        for net in cut:
+            grid_router.prune(board, net)
+        nets = sorted({p.GetNetname() for p in board.GetPads() if p.GetNetname()})
+        open_nets = [net for net in nets if len(grid_router.net_groups(board, net)) > 1]
+        if not bad and not open_nets:
+            break
+        pushed = []
+        for net in open_nets:
+            widths = (POWER_WIDTH, POWER_MIN_WIDTH) if net in POWER_NETS else (SIGNAL_WIDTH, MIN_WIDTH)
+            if not any(grid_router.join_net(board, rules, net, widths, margin=margin) for margin in (10, 35)):
+                grid_router.join_net(board, rules, net, widths, push=True, margin=35)
+                pushed.append(net)
+        print(f"    repair: {len(bad)} tracks taken out; joined again: {', '.join(open_nets) or 'none'}"
+              + (f"; pushed others aside: {', '.join(pushed)}" if pushed else ""), flush=True)
+    return open_nets
 
-    Several net orders: fr4.py, FR_TRIES; one after the other. The optimiser stops by
-    time, so a second run gives another board: keep the SES of a good one.
+
+def route(outline):
+    """Freerouting with one net order after the other until everything passes: nothing open,
+    no track under its minimum, the GND pour in one piece, DRC clean. TRIES times, one at a
+    time. Saves the board and its tracks; stops the program when no order passes.
     """
-    best = None
-    with tempfile.TemporaryDirectory() as tmp:
-        for k in range(tries):
-            dsn, ses = os.path.join(tmp, f"{k}.dsn"), os.path.join(tmp, f"{k}.ses")
+    mark = fingerprint(outline)
+    for k in range(TRIES):
+        start = time.time()
+        with tempfile.TemporaryDirectory() as tmp:
+            dsn, ses = os.path.join(tmp, "in.dsn"), os.path.join(tmp, "out.ses")
             export_dsn(outline, dsn, shuffle=k)
             run_freerouting(dsn, ses)
+            routed = time.time()
             board = import_ses(ses)
-            widened, below, thin = restore_widths(board)
-            open_items, vias, length = statistics(board)
-            print(f"  net order {k}: {open_items} open, {vias} vias, {length:.0f} mm; narrow tracks: "
-                  f"{widened} widened, {below} left below their netclass, "
-                  f"{len(thin)} below {MIN_WIDTH} mm", flush=True)
-            # Tracks can fence off a part of the pour so that no via gets it out again.
-            gnd_groups = pour_ground(board, outline)
-            result = (len(thin), open_items, gnd_groups, vias, length, k)
-            if best is None or result < best[0]:
-                best = (result, board)
-                shutil.copy(dsn, DSN_FILE)
-                shutil.copy(ses, SES_FILE)
-            if not thin and not open_items and gnd_groups == 1:
-                break
-    (thin, *_, k), board = best
-    if thin:
-        raise SystemExit("every net order leaves tracks that are too narrow")
-    print(f"  using net order {k}")
-    return board
+        widened, below = restore_widths(board)
+        print(f"  net order {k}: Freerouting {routed - start:.0f} s; narrow tracks: {widened} widened, "
+              f"{below} left below their netclass", flush=True)
+        placed = open(PCB_FILE).read()
+        stuck = repair(board)
+        restore_widths(board)                # the new tracks too, wherever there is room
+        open_items, vias, length = statistics(board)
+        print(f"  net order {k}: {open_items} open {', '.join(stuck)}, {vias} vias, {length:.0f} mm", flush=True)
+        tracks = track_lines(board)
+        with open(PCB_FILE, "w") as f:       # back to the placed board
+            f.write(placed)
+        good = not open_items and not stuck
+        if good:
+            # Tracks can fence off a part of the pour so that nothing gets it out again: then
+            # the DRC finds open connections.
+            board = keep_routing(outline, [line.strip().split(",") for line in tracks])
+            good = run_drc()
+            if not good:                     # the next order starts from the placed board
+                with open(PCB_FILE, "w") as f:
+                    f.write(placed)
+        print(f"  net order {k}: {'passed' if good else 'failed'} after {time.time() - start:.0f} s", flush=True)
+        if good:
+            with open(TRACKS_FILE, "w") as f:
+                f.writelines([f"# {mark}\n", *tracks])
+            return board
+    raise SystemExit(f"none of the {TRIES} net orders passed")
 
 
 # ── Saved routing ──
-F, B = COPPER
-# Tracks of the battery nets around SW21, Q1, R1 and JP1. The saved routing led BATIN to
-# SW21 pad 1, which is SWON now: what touches CUT is dropped, the rest of it is kept.
-CUT = ("/BATIN", (103.0, 119.0, 105.5, 120.5))
-_Y = 119.6135                                # BATIN on F along the lower edge of SW17
-REWORK_TRACKS = [                            # net, layer, width, points
-    ("/SWON", F, 0.5, [(103.801, 119.55), (104.9027, 119.55), (104.9662, _Y), (109.8, _Y)]),
-    ("/SWON", B, 0.5, [(103.801, 119.55), (104.9027, 119.55), (104.9662, _Y)]),
-    ("/SWON", B, 0.5, [(109.8, _Y), (109.8, 122.4)]),                         # JP1 pad 1
-    ("/BATIN", F, 0.5, [(111.1, _Y), (129.0091, _Y)]),
-    ("/BATIN", B, 0.5, [(111.1, _Y), (111.1, 123.0), (112.5, 124.4), (116.0, 124.4)]),   # JP1, Q1 D
-    ("/BATT", B, 0.5, [(116.95, 116.3327), (116.95, 121.4)]),                 # Q1 S
-    ("/GATE", F, 0.25, [(102.65, 114.95), (103.801, 115.05), (104.9, 115.05), (105.3, 115.45),
-                        (115.05, 115.45)]),
-    ("/GATE", B, 0.25, [(102.65, 114.95), (103.801, 115.05)]),
-    ("/GATE", B, 0.25, [(115.05, 115.45), (115.05, 121.4), (113.4, 121.4)]),  # Q1 G, R1
-    (GND, B, 0.3, [(113.4, 122.9), (112.4, 122.9)]),        # R1
-]
-REWORK_VIAS = [("/SWON", 104.9662, _Y), ("/SWON", 109.8, _Y), ("/BATIN", 111.1, _Y),
-               ("/BATT", 116.95, 116.3327), ("/GATE", 102.65, 114.95), ("/GATE", 115.05, 115.45),
-               (GND, 112.4, 122.9)]
+def fingerprint(outline):
+    """Hash of all that Freerouting gets to see: placement, nets, widths, keepouts."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "in.dsn")
+        export_dsn(outline, path)
+        with open(path) as f:
+            text = f.read()
+    return hashlib.sha256(text[text.index("(parser"):].encode()).hexdigest()
 
 
-def keep_routing(outline):
-    """The saved SES on the present placement, with REWORK. Same result every time."""
-    placed = {fp.GetReference(): fp.GetPosition() for fp in pcbnew.LoadBoard(PCB_FILE).GetFootprints()}
-    board = import_ses(SES_FILE)                    # moves parts to where the SES has them
-    moved = [fp.GetReference() for fp in board.GetFootprints()
-             if (fp.GetPosition() - placed[fp.GetReference()]).EuclideanNorm() > 1000]
-    if moved:
-        raise SystemExit(f"the saved SES is for another placement ({moved}): use --reroute")
-    net, (x1, y1, x2, y2) = CUT
-    for t in list(board.GetTracks()):
-        if t.GetNetname() == net and any(x1 <= mm(p.x) <= x2 and y1 <= mm(p.y) <= y2
-                                         for p in (t.GetStart(), t.GetEnd())):
-            board.Delete(t)
-    widened, below, thin = restore_widths(board)
-    for net, layer, width, points in REWORK_TRACKS:
-        for a, b in zip(points, points[1:]):
-            t = pcbnew.PCB_TRACK(board)
-            t.SetStart(vec(*a))
-            t.SetEnd(vec(*b))
-            t.SetWidth(mm_to_nm(width))
-            t.SetLayer(layer)
-            t.SetNet(board.FindNet(net))
-            board.Add(t)
-    for net, x, y in REWORK_VIAS:
-        add_via(board, x, y, net)
+def saved_tracks(outline):
+    """The rows of TRACKS_FILE if they belong to this board, otherwise None."""
+    if not os.path.exists(TRACKS_FILE):
+        return None
+    with open(TRACKS_FILE) as f:
+        mark, *rows = f.read().splitlines()
+    return [r.split(",") for r in rows] if mark == f"# {fingerprint(outline)}" else None
+
+
+def track_lines(board):
+    """Everything on a board that has no pour yet: one line per track (net, layer, width, x1, y1,
+    x2, y2) or via (net, "via", x, y), in mm."""
+    lines = []
+    for t in board.GetTracks():
+        at = [f"{mm(v):.4f}" for p in (t.GetStart(), t.GetEnd()) for v in (p.x, p.y)]
+        if t.Type() == pcbnew.PCB_VIA_T:
+            lines.append([t.GetNetname(), "via", *at[:2]])
+        else:
+            lines.append([t.GetNetname(), board.GetLayerName(t.GetLayer()), f"{mm(t.GetWidth()):.4g}", *at])
+    return [",".join(line) + "\n" for line in sorted(lines)]
+
+
+def keep_routing(outline, rows):
+    """The placed board with the saved tracks. Same result every time."""
+    pcbnew.KIID.SeedGenerator(2)         # the ids too, see gen_pcb_roba.main()
+    board = pcbnew.LoadBoard(PCB_FILE)
+    layers = {board.GetLayerName(layer): layer for layer in COPPER}
+    for net, kind, *values in rows:
+        values = [float(v) for v in values]
+        if kind == "via":
+            add_via(board, *values, net)
+        else:
+            width, x1, y1, x2, y2 = values
+            add_track(board, net, layers[kind], width, (x1, y1), (x2, y2))
     open_items, vias, length = statistics(board)
-    print(f"  saved routing + {len(REWORK_TRACKS)} reworked tracks: {open_items} open, {vias} vias, "
-          f"{length:.0f} mm; {widened} widened, {below} left below their netclass")
-    if thin or open_items:
-        raise SystemExit("the saved routing does not fit this board: use --reroute")
+    print(f"  saved routing: {open_items} open, {vias} vias, {length:.0f} mm")
     pour_ground(board, outline)
+    save(board)
     return board
 
 
 # ── Repair and ground pour ──
 def collides(shape, layers, net, board, clearance):
-    """Does copper of that net on these layers come too close to anything else?"""
+    """Does copper of that net on these layers come too close to anything else, or into a
+    keepout for tracks?"""
     box = shape.BBox(mm_to_nm(1))
+    for z in board.Zones():
+        if z.GetIsRuleArea() and z.GetDoNotAllowTracks() and any(z.IsOnLayer(layer) for layer in layers) \
+                and z.Outline().Collide(shape, 0):
+            return True
     for item in list(board.GetTracks()) + list(board.GetPads()):
         if not item.GetBoundingBox().Intersects(box):
             continue
@@ -373,12 +430,11 @@ def restore_widths(board):
     """Give tracks that Freerouting necked down their netclass width where it fits.
 
     After widen_power() in logger-ext/gen_pcb.py; here for all nets. Returns (widened,
-    left below their netclass, nets of tracks still under MIN_WIDTH).
+    left below their netclass).
     """
     edge = pcbnew.SHAPE_POLY_SET()
     board.GetBoardPolygonOutlines(edge)
     fixed = kept = 0
-    thin = []
     for t in board.GetTracks():
         if t.Type() != pcbnew.PCB_TRACE_T:
             continue
@@ -395,30 +451,17 @@ def restore_widths(board):
         else:
             t.SetWidth(old)
             kept += bool(steps)
-        if t.GetWidth() < mm_to_nm(MIN_WIDTH):
-            thin.append(t.GetNetname())
-    return fixed, kept, thin
+    return fixed, kept
 
 
-def can_stitch(board, x, y, edge):
-    """Room for a GND via? After _via_ok() in logger-ext/work/gnd_funcs.py."""
-    pos = vec(x, y)
-    if not edge.Contains(pos) or \
-            edge_distance(edge, pos, pos) < VIA_DIAMETER / 2 + EDGE_CLEARANCE + 0.05:
-        return False
-    for z in board.Zones():
-        if z.GetIsRuleArea() and z.Outline().Collide(pos, mm_to_nm(VIA_DIAMETER / 2 + 0.05)):
-            return False
-    via = pcbnew.SHAPE_CIRCLE(pos, mm_to_nm(VIA_DIAMETER / 2))
-    if collides(via, COPPER, GND, board, CLEARANCE + 0.05):
-        return False
-    for item in list(board.GetTracks()) + list(board.GetPads()):     # not on GND pads or vias
-        if item.GetNetname() == GND and item.Type() != pcbnew.PCB_TRACE_T:
-            for layer in COPPER:
-                if item.IsOnLayer(layer) and \
-                        item.GetEffectiveShape(layer).Collide(via, mm_to_nm(0.25)):
-                    return False
-    return True
+def add_track(board, net, layer, width, a, b):
+    t = pcbnew.PCB_TRACK(board)
+    t.SetStart(vec(*a))
+    t.SetEnd(vec(*b))
+    t.SetWidth(mm_to_nm(width))
+    t.SetLayer(layer)
+    t.SetNet(board.FindNet(net))
+    board.Add(t)
 
 
 def add_via(board, x, y, net=GND):
@@ -471,12 +514,37 @@ def pour_pieces(board):
     return pieces, [find(i) for i in range(len(pieces))]
 
 
+def join_ground(board):
+    """Tracks for what stitching vias could not join: pieces of the pour, and SMD pads that
+    the pour does not reach. Returns how many were added."""
+    pieces, group = pour_pieces(board)
+    area = Counter()
+    for (_, poly), g in zip(pieces, group):
+        area[g] += poly.Area()
+    best = area.most_common(1)[0][0]
+    main = [piece for piece, g in zip(pieces, group) if g == best]
+    added = 0
+    for g in set(group) - {best}:
+        largest = sorted((piece for piece, h in zip(pieces, group) if h == g), key=lambda p: -p[1].Area())
+        added += any(grid_router.join_pour(board, sys.modules[__name__], GND, layer, poly, main)
+                     for layer, poly in largest[:3])
+    for pad in board.GetPads():
+        if pad.GetNetname() == GND and not pad.HasHole():
+            layer = next(l for l in COPPER if pad.IsOnLayer(l))
+            shape = pad.GetEffectiveShape(layer)
+            if not any(l == layer and poly.Collide(shape, mm_to_nm(0.01)) for l, poly in pieces) \
+                    and not any(t.GetNetname() == GND and t.IsOnLayer(layer)
+                                and t.GetEffectiveShape(layer).Collide(shape, 0) for t in board.GetTracks()):
+                added += grid_router.join_pour(board, sys.modules[__name__], GND, layer, pad, main)
+    return added
+
+
 def pour_ground(board, outline):
     """GND pour on both layers, stitched on a grid; joins the pieces left isolated.
 
-    stitch() and heal_gnd() from logger-ext/work/gnd_funcs.py, reduced to vias: a piece
-    that no via can join is reported and shows up in the DRC as unconnected. Returns the
-    number of groups that are not joined to each other (1 = all of GND is one).
+    stitch() and heal_gnd() from logger-ext/work/gnd_funcs.py, on a grid_router.Window;
+    join_ground() for what no via can join. Returns the number of groups that are not joined
+    to each other (1 = all of GND is one).
     """
     for layer in COPPER:
         z = pcbnew.ZONE(board)
@@ -492,18 +560,20 @@ def pour_ground(board, outline):
         z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
         z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)   # until all are joined
         board.Add(z)
-    edge = pcbnew.SHAPE_POLY_SET()
-    board.GetBoardPolygonOutlines(edge)
-    xs, ys = [p[0] for p in outline], [p[1] for p in outline]
+    window = grid_router.Window(board, sys.modules[__name__], outline, 0.5)
+    taken = window.no_via(GND, 0.05)
     vias = []
-    y = min(ys) + 1.2
-    while y < max(ys):
-        x = min(xs) + 1.2
-        while x < max(xs):
-            if can_stitch(board, x, y, edge):
-                vias.append(add_via(board, x, y))
-            x += STITCH_PITCH
-        y += STITCH_PITCH
+
+    def stitch(i, j):
+        x, y = window.gx[i], window.gy[j]
+        vias.append(add_via(board, x, y))
+        window.near(taken, (x, y), (x, y), VIA_DIAMETER + 0.02)
+    pitch = round(STITCH_PITCH / window.pitch)
+    first = round(1.7 / window.pitch)                              # 1.2 mm inside the outline
+    for j in range(first, window.h, pitch):
+        for i in range(first, window.w, pitch):
+            if not taken[j, i]:
+                stitch(i, j)
     fill(board)
     stitched = len(vias)
 
@@ -512,36 +582,26 @@ def pour_ground(board, outline):
         pieces, group = pour_pieces(board)
         if len(set(group)) == 1:
             break
+        masks = [window.inside(grid_router.rings(poly)) for _, poly in pieces]
         area = Counter()
-        for (_, poly), g in zip(pieces, group):
-            area[g] += poly.Area()
-        main = area.most_common(1)[0][0]
+        for mask, g in zip(masks, group):
+            area[g] += int(mask.sum())
+        best = area.most_common(1)[0][0]
+        main = {layer: np.any([m for m, (l, _), g in zip(masks, pieces, group) if g == best and l == layer]
+                              or [np.zeros_like(taken)], axis=0) for layer in COPPER}
         added = 0
-        for g in set(group) - {main}:
-            spot = None
-            for (layer, poly), h in zip(pieces, group):
-                if h != g or spot:
-                    continue
-                box = poly.BBox()
-                others = [q for (l2, q), h2 in zip(pieces, group) if h2 == main and l2 != layer]
-                for ix in range(int(mm(box.GetWidth()) / 0.25)):
-                    for iy in range(int(mm(box.GetHeight()) / 0.25)):
-                        x, y = mm(box.GetX()) + 0.25 * ix, mm(box.GetY()) + 0.25 * iy
-                        p = vec(x, y)
-                        if poly.Contains(p) and any(q.Contains(p) for q in others) and \
-                                can_stitch(board, x, y, edge):
-                            spot = (x, y)
-                            break
-                    if spot:
-                        break
-            if spot:
-                vias.append(add_via(board, *spot))
-                added += 1
+        for g in set(group) - {best}:
+            for mask, (layer, _), h in zip(masks, pieces, group):
+                spots = np.argwhere(mask & main[COPPER[1 - COPPER.index(layer)]] & ~taken) if h == g else ()
+                if len(spots):
+                    j, i = spots[len(spots) // 2]
+                    stitch(i, j)
+                    added += 1
+                    break
         healed += added
+        fill(board)
         if not added:
             break
-        fill(board)
-
     # vias that do not land on the pour on both layers join nothing
     pieces, group = pour_pieces(board)
     useless = [v for v in vias
@@ -552,26 +612,45 @@ def pour_ground(board, outline):
         if not z.GetIsRuleArea():
             z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
     fill(board)
+    bridged = 0
+    for _ in range(3):
+        added = join_ground(board)
+        if not added:
+            break
+        bridged += added
+        fill(board)
     pieces, group = pour_pieces(board)
-    print(f"  GND pour: {stitched} stitching vias + {healed} for isolated pieces - "
+    print(f"  GND pour: {stitched} stitching vias + {healed} for isolated pieces + {bridged} tracks - "
           f"{len(useless)} without effect; {len(pieces)} areas in {len(set(group))} group(s)",
           flush=True)
+    if len(set(group)) > 1:
+        main = Counter(group).most_common(1)[0][0]
+        for (layer, poly), g in zip(pieces, group):
+            if g != main:
+                box = poly.BBox()
+                print(f"    not joined: {board.GetLayerName(layer)}, x {mm(box.GetLeft()):.1f} to {mm(box.GetRight()):.1f}, "
+                      f"y {mm(box.GetTop()):.1f} to {mm(box.GetBottom()):.1f}")
     return len(set(group))
 
 
 # ── DRC and fabrication files ──
-def run_drc():
-    """DRC with schematic parity. Returns True without errors or open connections."""
-    wait_for_room()
-    print("Running DRC (all severities, schematic parity)...")
-    cmd = ["kicad-cli", "pcb", "drc", "--severity-all", "--schematic-parity"]
-    subprocess.run(cmd + ["-o", DRC_FILE, PCB_FILE], check=True, capture_output=True)
+DRC = ["kicad-cli", "pcb", "drc", "--severity-all", "--schematic-parity"]
+
+
+def drc_report():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "drc.json")
-        subprocess.run(cmd + ["--format", "json", "-o", path, PCB_FILE],
-                       check=True, capture_output=True)
+        subprocess.run([*DRC, "--format", "json", "-o", path, PCB_FILE], check=True, capture_output=True)
         with open(path) as f:
-            report = json.load(f)
+            return json.load(f)
+
+
+def run_drc():
+    """DRC with schematic parity. Returns True when it finds nothing at all, warnings included."""
+    wait_for_room()
+    print("Running DRC (all severities, schematic parity)...")
+    subprocess.run([*DRC, "-o", DRC_FILE, PCB_FILE], check=True, capture_output=True)
+    report = drc_report()
     for severity in ("error", "warning"):
         counts = Counter(v["type"] for v in report["violations"] if v["severity"] == severity)
         print(f"  {severity}s: {sum(counts.values())}")
@@ -580,8 +659,7 @@ def run_drc():
     unconnected, parity = report["unconnected_items"], report["schematic_parity"]
     print(f"  unconnected items: {len(unconnected)}")
     print(f"  schematic parity issues: {len(parity)}")
-    return not (unconnected or parity
-                or any(v["severity"] == "error" for v in report["violations"]))
+    return not (unconnected or parity or report["violations"])
 
 
 def make_fab():
@@ -617,15 +695,21 @@ RULES = """(version 1)
 (rule "thermal_spokes"
   (condition "A.Type == 'Zone'")
   (constraint min_resolved_spokes 1))
-"""
+(rule "power_width"
+  (condition "A.Type == 'Track' && A.NetClass == 'Power' && A.NetName != 'GND'")
+  (constraint track_width (min %gmm)))
+""" % POWER_MIN_WIDTH
+
+
+def save(board):
+    setup_design_rules(board)
+    with open(os.path.join(HERE, f"{NAME}.kicad_dru"), "w") as f:
+        f.write(RULES)
+    board.Save(PCB_FILE)
 
 
 def finish(outline, reroute=False):
-    """Route the placed board (or take the saved routing), repair, pour, save."""
-    board = route(outline) if reroute or not os.path.exists(SES_FILE) else keep_routing(outline)
-    setup_design_rules(board)
-    board.Save(PCB_FILE)
-    with open(os.path.join(HERE, f"{NAME}.kicad_dru"), "w") as f:
-        f.write(RULES)
-    _, vias, length = statistics(board)
-    return board.GetConnectivity().GetUnconnectedCount(False), vias, length    # GND included
+    """Tracks (saved or new), repair, pour, save."""
+    rows = None if reroute else saved_tracks(outline)
+    board = route(outline) if rows is None else keep_routing(outline, rows)
+    return statistics(board)
