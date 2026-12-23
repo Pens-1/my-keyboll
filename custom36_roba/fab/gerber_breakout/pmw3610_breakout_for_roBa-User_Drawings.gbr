@@ -1,0 +1,28 @@
+%TF.GenerationSoftware,KiCad,Pcbnew,9.0.8-9.0.8~ubuntu24.04.1*%
+%TF.CreationDate,2026-06-01T21:55:01+09:00*%
+%TF.ProjectId,pmw3610_breakout_for_roBa,706d7733-3631-4305-9f62-7265616b6f75,rev?*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,OtherDrawing,Comment*%
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+G04 Created by KiCad (PCBNEW 9.0.8-9.0.8~ubuntu24.04.1) date 2026-06-01 21:55:01*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+%ADD10C,0.250000*%
+G04 APERTURE END LIST*
+%TO.C,U2*%
+D10*
+X132375000Y-81100000D02*
+G75*
+G02*
+X132125000Y-81100000I-125000J0D01*
+G01*
+X132125000Y-81100000D02*
+G75*
+G02*
+X132375000Y-81100000I125000J0D01*
+G01*
+%TD*%
+M02*

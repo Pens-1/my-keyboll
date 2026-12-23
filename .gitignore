@@ -1,3 +1,7 @@
 .playwright-mcp/
 __pycache__/
 *.pyc
+.history/
+erc-report*.txt
+erc.json
+roBa_upstream/
