@@ -55,6 +55,7 @@ SHELL_HALF, SHELL_FRONT, SHELL_REAR = 4.5, -4.95, 2.85
 # （USB Type-C Cable and Connector Specification R2.0、図 3-1 と 3-3、usb.org）。奥まで挿すと樹脂の面は USB の先から
 # 0.45 mm 手前で止まる計算。ここでは一番きびしく、USB の先に当たる所まで来るとする
 PLUG_HALF, PLUG_LONG = 12.35 / 2, 35
+ARM_MIN, TIP_MIN = 7.0, 6.0               # 切り欠きの腕の幅の下限（端の穴の高さ / 先の方）。旧外形は 4.0 / 3.4
 PIN_HALF = 0.32                          # ピンヘッダのピン 0.64 mm 角
 CUT_TOL, PIN_PLAY = 0.2, 0.15            # 外形の公差（JLCPCB ± 0.2）、穴 1.0（+0.13）の中のピンのがた 0.146
 
@@ -722,15 +723,17 @@ def main():
                 for p in ends.values()), default=0)
     arm = []
     for s in (-1, 1):
-        inside = [k / 100 for k in range(1200) if solid(s * k / 100, -2.54)]
+        inside = [k / 100 for k in range(1600) if solid(s * k / 100, -2.54)]
         arm.append(max(inside) - min(inside) if inside else 0)
     tips = []
     for s in (-1, 1):
         for k in range(int(100 * 2.54), int(100 * (tip - 1.0))):      # 端の穴から、先の丸みの手前まで
-            inside = [n / 100 for n in range(400, 1200) if solid(s * n / 100, -k / 100)]
+            inside = [n / 100 for n in range(400, 1600) if solid(s * n / 100, -k / 100)]
             tips.append(max(inside) - min(inside) if inside else 0)
-    check(wall >= 0.5 and min(arm) >= 3 and min(tips, default=0) >= 3,
-          f"切り欠きの両側の腕の幅 {arm[0]:.2f}・{arm[1]:.2f} mm（端の穴の高さ）、先の方で一番細い所 {min(tips, default=0):.2f} mm、端の穴の縁から外形まで一番薄い所 {wall:.2f} mm")
+    # 左の腕は外側へ太くしてある（外形の斜めの縁。細い指のままだと折れる: 旧は 4.0 mm）。右の腕は隣の板とつながる
+    # ので 16 mm までの幅を測る
+    check(wall >= 0.5 and min(arm) >= ARM_MIN and min(tips, default=0) >= TIP_MIN,
+          f"切り欠きの両側の腕の幅 {arm[0]:.2f}・{arm[1]:.2f} mm（端の穴の高さ。{ARM_MIN} 以上）、先の方で一番細い所 {min(tips, default=0):.2f} mm（{TIP_MIN} 以上）、端の穴の縁から外形まで一番薄い所 {wall:.2f} mm")
     inner = []
     for d in b.GetDrawings():
         if d.GetLayer() == pcbnew.Edge_Cuts and d.GetShape() == pcbnew.SHAPE_T_ARC and abs(mm(d.GetArcMid().x) - cx) < 10.5 and mm(d.GetArcMid().y) < y1 + 4:
@@ -771,7 +774,10 @@ def main():
         return items, [z.GetNetname() for z in fills if z.GetFilledPolysList(z.GetLayer()).Collide(area, 0)]
     items, poured = copper(zone(-6.2, 6.2))
     report([t.GetNetname() for t in items] + poured, "アンテナ側の端 5.9 mm、ピンの列の間に銅なし（両面、USB の反対の端 = 商品写真で確認）")
-    items, poured = copper(zone(-10.2, 9.0))
+    band = [y1 - 5.9 + 5.9 * k / 10 for k in range(11)]       # 左の縁は斜め: この高さの帯で一番左
+    left_edge_dx = min(dx / 20 for dx in range(-400, 1) for y in band[::10]
+                       if board.Contains(pcbnew.VECTOR2I(pcbnew.FromMM(x0 + dx / 20), pcbnew.FromMM(y)))) - 0.1
+    items, poured = copper(zone(left_edge_dx, 9.0))
     escape = {p.GetNetname() for p in u1.Pads() if p.GetNumber() in ("10", "11", "12", "15") and p.GetNetname()}
     report(sorted({t.GetNetname() for t in items} - escape) + poured,
            "同じ高さで左は基板の縁まで・右はモジュールの縁まで、10〜15 番ピンの引き出し以外の銅なし（両面）")

@@ -103,27 +103,42 @@ SM_ANTENNA = 6.0              # mm of the module's end kept free of copper
 KEYCAP = 18.0                 # keycap footprint; tall parts stay outside
 SWITCH_BODY = 15.0            # Choc V2 housing with its rim; 13.9 mm at the PCB
 
-# ── Outline: sharp corners, clockwise from the top left; rounded by OUTLINE_R ──
-# Names stand for coordinates that depend on U1, see outline_corners().
-# The old right half's outline, except where noted. None = tips of the arms at U1's USB end.
-# A third value is the corner's radius instead of OUTLINE_R.
+# ── Outline: straight edges between corners, clockwise from the top left ──
+# Names stand for coordinates that depend on U1, see outline_corners(). A corner is
+# (x, y) or (x, y, radius): the arc that rounds it, OUTLINE_R if there is no third value.
+# Nearly straight corners (see rounded_outline) stay sharp. Edges are straight lines; the
+# top slopes from the USB arms up and over the keys, and the lower corners are cut by 45
+# degree lines of about 4 mm instead of right angles.
 OUTLINE_R = 1.0
-MCU_POCKET = (99.871, 120.317)   # x range of the old MCU pocket; U1 is centred in it
+NOTCH_R = 2.0                    # the two inner corners at the back of the USB notch
+CHAMFER_R = 2.0                  # radius of the corners of the long slanted and cut edges
+# The slide switch SW21 sits at this x (its lever sticks out of the board's edge by a set
+# amount), so the edge stays at this x beside it, between the corners JOIN_Y and (SW21_EDGE_X, 129.3).
+SW21_EDGE_X = 99.871
+MCU_POCKET = (SW21_EDGE_X, 120.317)   # U1 is centred in this x range
+# The left arm of the notch would be a 4 mm wide finger. Its outer edge instead runs from
+# ARM_OUTER_X at the tips straight down to SW21_EDGE_X at JOIN_Y: one slanted line. The
+# pins that press on the tip (0.64 mm squares at the first and last holes, 0.4 mm of board
+# round them) are 2.5 mm inside this edge.
+ARM_OUTER_X = 96.4
+JOIN_Y = 108.0
 OUTLINE = [
-    (99.871, None), ("plug left", None, TIP_R), ("plug left", "plug"), ("notch left", "step"),
-    ("notch left", "notch"), ("notch right", "notch"),
-    ("notch right", "step"), ("plug right", "plug"), ("plug right", None, TIP_R), (120.317, None),
-    (120.317, 53.8), (129.6, 53.8), (129.6, 60.463),   # new: reset button beside U1
-    (139.367, 60.463),
-    (139.367, 57.963), (158.417, 57.963), (158.417, 55.463),
-    # right edges of columns 3-5: 1.1 mm further out, for the outer socket pads
-    (177.6, 55.463), (177.6, 60.163), (196.65, 60.163), (196.65, 67.163),
-    (215.65, 67.163), (215.65, 142.363), (187.128, 142.363), (187.128, 117.613),
-    (176.658, 117.613), (176.658, 115.113), (138.72, 115.113), (138.72, 116.613),
-    # thumb cluster: right edge 1.6 mm and left edge 2.0 mm further out than before,
-    # for the thumb keys' outer socket pads
-    (131.754, 116.613), (131.754, 122.68), (134.80, 140.21), (114.0, 143.86),
-    (94.62, 150.91), (88.50, 133.92), (99.871, 129.79),
+    (ARM_OUTER_X, None, CHAMFER_R), ("plug left", None, TIP_R), ("plug left", "plug"), ("notch left", "step"),
+    ("notch left", "notch", NOTCH_R), ("notch right", "notch", NOTCH_R),
+    ("notch right", "step"), ("plug right", "plug"), ("plug right", None, TIP_R),
+    # the right arm is joined to the board beside it
+    (131.0, None, CHAMFER_R), (179.5, 55.0, CHAMFER_R), (209.5, 64.2, CHAMFER_R), (215.65, 70.4, CHAMFER_R),
+    (215.65, 138.4, CHAMFER_R), (211.7, 142.363, CHAMFER_R), (191.0, 142.363, CHAMFER_R),
+    (187.128, 138.4, CHAMFER_R),
+    # right half: the sensor's notch (the trackball's cup is in it). Its back stays at y=115.113,
+    # the old board's depth: the ball's position is known to about 1 mm only, and at the back
+    # 117.613 the ball would have 0.5 mm to spare in the worst case.
+    (187.128, 119.1, CHAMFER_R), (183.1, 115.113, CHAMFER_R), (135.7, 115.113, CHAMFER_R),
+    (131.754, 119.1, CHAMFER_R),
+    # thumb cluster
+    (134.3, 136.9, CHAMFER_R), (131.9, 140.8, CHAMFER_R), (114.0, 144.0, CHAMFER_R),
+    (98.6, 149.6, CHAMFER_R), (93.4, 147.2, CHAMFER_R), (88.9, 134.8, CHAMFER_R),
+    (91.0, 132.6, CHAMFER_R), (SW21_EDGE_X, 129.3, CHAMFER_R), (SW21_EDGE_X, JOIN_Y, CHAMFER_R),
 ]
 
 
@@ -562,7 +577,8 @@ def add_antenna_keepout(board, x, y):
     """
     top, end = SM_BOTTOM - SM_ANTENNA, SM_BOTTOM + 1.0
     row, pad = SM_ROW_SPACING / 2, 1.7 / 2
-    inner, edge = row - pad - 0.45, -SM_WIDTH / 2 - 1.5
+    inner = row - pad - 0.45
+    edge = min(-SM_WIDTH / 2 - 1.5, ARM_OUTER_X - x - 0.5)      # on this side, to the board's edge
     pin_10 = SM_PIN1_Y + 9 * SM_PIN_PITCH                # pin 15 is at the same height
     below = pin_10 + pad + 0.2
     for tracks, area in ((True, rect(-inner, top, inner, end)),
@@ -1107,7 +1123,7 @@ def generate_pcb(mode):
 
     fixed.append(put("J1", *old["J1"]))
     # SW21: at the old height, as close to the left edge as its pads may be
-    fixed.append(put("SW21", OUTLINE[0][0] + 1.45 + EDGE_CLEARANCE + 0.03, SW21_Y, -90))
+    fixed.append(put("SW21", SW21_EDGE_X + 1.45 + EDGE_CLEARANCE + 0.03, SW21_Y, -90))
     where = fixed[-1].GetPosition()
     switch_area = place(POWER_SWITCH, mm(where.x), mm(where.y), -90)
 
@@ -1121,8 +1137,10 @@ def generate_pcb(mode):
         raise SystemExit("U1 collides with a keycap")
     print(f"  U1 at ({ux}, {uy}), tips of the arms at y={uy + SM_EDGE:.3f}")
     add_antenna_keepout(board, ux, uy)
-    for x in (MCU_POCKET[0], ux + NOTCH_HALF):
-        add_keepout(board, "arm tip", rect(x, uy + SM_EDGE, x + ux - NOTCH_HALF - MCU_POCKET[0], uy + TIP_KEEPOUT))
+    # the left one covers the whole widened tip, the right one the arm's 4 mm
+    arm_width = ux - NOTCH_HALF - MCU_POCKET[0]
+    for x0, x1 in ((ARM_OUTER_X, MCU_POCKET[0] + arm_width), (ux + NOTCH_HALF, ux + NOTCH_HALF + arm_width)):
+        add_keepout(board, "arm tip", rect(x0, uy + SM_EDGE, x1, uy + TIP_KEEPOUT))
 
     edges = rounded_outline(outline_corners(ux, uy))
     outline = outline_polygon(edges)
