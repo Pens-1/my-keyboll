@@ -1,137 +1,116 @@
 #!/usr/bin/env python3
 """
-roBa v2 Schematic Generator (Reversible PCB, SuperMini nRF52840)
-Output: roba_supermini.kicad_sch
+roBa v2 Schematic Generator (reversible PCB, SuperMini nRF52840)
+Output: roba_supermini.kicad_sch, plus the project's symbol library roba.kicad_sym
+and the library tables (gen_pcb_roba.py fills roba.pretty). ERC and the schematic
+parity check compare against these libraries.
 
-Reversible design:
-  - Same PCB used for left and right hand (flip to change side)
-  - JP1 solder jumper: bridge on LEFT board only → firmware detects L/R
-  - JP2-JP6 solder jumpers: bridge on BALL side only → routes SPI to PMW3610
-  - Duplex matrix scanning in firmware handles row/col swap on flip
+One PCB serves both hands. Right hand: F side up. Left hand: the same PCB
+flipped, B side up. Nothing is selected by jumpers:
+  - U1 sits on the upper side of each half. On the left it is mounted with its
+    parts facing the PCB, so every pin lands on the same hole as on the right.
+  - Key sockets, diodes and the battery connector have pads on both PCB sides.
+  - J1 (trackball sensor) is only fitted on the right half.
+ZMK builds the left and right firmware separately, so no pin detects the side.
 
-Components:
-  U1         : SuperMini nRF52840 socket (24-pin 2.54mm)
-  J1         : PMW3610 sensor (8-pin SPI, 3.3V)
-  J2         : Battery JST-PH 2-pin
-  C1, C2     : 100nF decoupling capacitors
-  SW1-SW20   : Key switches MX-compatible (4×5 matrix)
-  SW21       : Extra key (direct GPIO P0.24 → ROW3 via D21)
-  D1-D21     : 1N4148 diodes SOD-123
-  MH1, MH2   : M2 mounting holes (trackball case)
-  JP1        : LEFT detection solder jumper (P0.02 → GND)
-  JP2-JP6    : SPI signal solder jumpers (MOSI/MISO/SCK/NCS/MOTION)
+Components (per half):
+  U1         : SuperMini nRF52840 (2 x 12 pins, 2.54 mm)
+  J1         : trackball sensor board, 7 pins, same order as the old roBa
+  J2         : battery, JST PH 2-pin
+  SW21       : battery power switch, MSK-12C02. Common (pin 2) = BATT = J2+,
+               ON throw (pin 1) = SWON, OFF throw (pin 3) = GATE
+  JP1        : solder jumper SWON - BATIN. Bridge it while Q1 is not fitted: then the
+               switch carries the battery current itself (rated 50 mA)
+               BATIN = module pin 24; it is the same net (VBAT) as the module's B+ pad
+  Q1, R1     : option, not fitted: P-MOSFET AO3401A and 1 Mohm, always both. Then leave
+               JP1 open. OFF ties the gate to the source (off), ON leaves it to R1 (on)
+  RSW1       : reset button (RST -> GND); the module's own button is hidden
+               on the left half
+  C1, C2     : 100 nF decoupling capacitors
+  SW1-SW20   : key switches (4 x 5 matrix)
+  D1-D20     : 1N4148 SOD-123, COLn -> SW -> D -> ROWn (col2row)
 
-Pin assignments (SuperMini nRF52840):
-  Left  col: COL0(P0.06) COL1(P0.08) GND GND COL2(P0.17) COL3(P0.20)
-             COL4(P0.22) SW21(P0.24) ROW0(P1.00) ROW1(P0.11)
-             MOTION(P1.04) NCS(P1.06)
-  Right col: ROW2(P0.09) MOSI(P0.10) MISO(P1.11) SCK(P1.13) ROW3(P1.15)
-             LEFT_DET(P0.02) NC(P0.29) NC(P0.31) VCC RST GND BATIN(P0.04)
-
-Key matrix (4 rows × 5 cols = 20 keys + 1 extra = 21 total):
-  COLn -> SW -> D(1N4148) -> ROWn  (duplex: scans both COL→ROW and ROW→COL)
-  Row0: SW1-SW5    Row1: SW6-SW10
-  Row2: SW11-SW15  Row3: SW16-SW20
-  Extra: SW21 (P0.24) -> D21 -> ROW3
-
-Solder jumper routing:
-  MCU net      JP    Sensor net     J1 pin
-  ─────────    ──    ──────────     ──────
-  MOSI     ── JP2 ── MOSI_S    ──  pin6
-  MISO     ── JP3 ── MISO_S    ──  pin7
-  SCK      ── JP4 ── SCK_S     ──  pin5
-  NCS      ── JP5 ── NCS_S     ──  pin8
-  MOTION   ── JP6 ── MOTION_S  ──  pin4
-  LEFT_DET ── JP1 ── GND       (left board only)
+The GPIO map is GPIO_NETS below. It is the only place that defines it; the PCB
+generator reads it from the exported netlist.
 """
 
+import os
 import uuid
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT_FILE = os.path.join(HERE, "roba_supermini.kicad_sch")
+SYM_LIB = os.path.join(HERE, "roba.kicad_sym")
+
+
+_uid_count = 0
+
+
 def uid():
-    return str(uuid.uuid4())
+    """Same ids on every run, so an unchanged schematic gives an unchanged file."""
+    global _uid_count
+    _uid_count += 1
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"roba_supermini/{_uid_count}"))
 
-# ─── Layout constants ────────────────────────────────────────────────────────
-# A3 layout zones:
-#   Top      (y  30-110): Key matrix 4×5 grid + SW21
-#   Middle   (y 130-200): U1 (left), J1 (centre), J2 (right)
-#   Bottom   (y 220-260): C1/C2 (left), MH1/MH2 (right)
 
-# SuperMini U1: centre-left
-U1_X,  U1_Y  = 80.0,  170.0
+# ─── GPIO map ────────────────────────────────────────────────────────────────
+# U1 pin -> port. DIP numbering, component side up, USB at the top:
+# 1-12 down the left column, 13 bottom right, 24 top right.
+U1_PORTS = {
+    1: "P0.06", 2: "P0.08", 3: "GND", 4: "GND", 5: "P0.17", 6: "P0.20",
+    7: "P0.22", 8: "P0.24", 9: "P1.00", 10: "P0.11", 11: "P1.04", 12: "P1.06",
+    13: "P0.09", 14: "P0.10", 15: "P1.11", 16: "P1.13", 17: "P1.15", 18: "P0.02",
+    19: "P0.29", 20: "P0.31", 21: "VCC", 22: "RST", 23: "GND", 24: "BATIN",
+}
+# Chosen for short routing (gen_pcb_roba.py --pins). Limits:
+#   - pins 13/14 (P0.09/P0.10) are the NFC pins: not used
+#   - SCLK/SDIO only on FAST_PINS; the other ports are low-frequency I/O
+FAST_PINS = (1, 2, 5, 6, 7, 8, 9, 10)
+GPIO_NETS = {
+    1: "COL2", 2: "SCLK", 8: "SDIO", 9: "ROW3", 10: "COL3", 11: "COL0", 12: "COL1",
+    15: "ROW2", 16: "ROW1", 17: "MOTION", 18: "CS", 19: "ROW0", 20: "COL4",
+}
+
+# ─── Layout constants (multiples of 1.27 mm, KiCad's connection grid) ────────
+U1_X,  U1_Y  = 80.01,  170.18
 SM_BW, SM_PL  = 7.62,  2.54
-SM_PX          = SM_BW + SM_PL   # 10.16 mm from centre to pin tip
+SM_PX          = SM_BW + SM_PL   # centre to pin tip
 SM_Y0, SM_STEP = 13.97, 2.54
 
-# PMW3610 J1: centre-right
-J1_X,  J1_Y  = 250.0, 160.0
-J1_BW, J1_PL  = 3.81,  5.08
-J1_PX          = J1_BW + J1_PL   # 8.89
-J1_Y0, J1_STEP = 8.89,  2.54
+J1_X,  J1_Y  = 250.19, 160.02    # trackball sensor
+J2_X,  J2_Y  = 350.52, 149.86    # battery
+SW21_X, SW21_Y = 350.52, 180.34  # power switch
+BOX_BW, BOX_PL = 3.81, 5.08
+BOX_PX         = BOX_BW + BOX_PL
 
-# Battery J2: right
-J2_X,  J2_Y  = 350.0, 150.0
-J2_BW, J2_PL  = 3.81,  5.08
-J2_PX          = J2_BW + J2_PL
-J2_Y0, J2_STEP = 1.27,  2.54
+RSW_X, RSW_Y = 165.10, 170.18    # reset button
 
-# Capacitors C1/C2: bottom-left (near U1)
-C_PY = 3.81     # Device:C pin-tip distance from centre
-C1_X, C1_Y = 175.0, 240.0
-C2_X, C2_Y = 195.0, 240.0
+C_PY = 3.81                      # capacitor centre to pin tip
+C1_X, C1_Y = 175.26, 240.03
+C2_X, C2_Y = 195.58, 240.03
+Q1_X,  Q1_Y  = 340.36, 210.82    # optional battery MOSFET
+R1_X,  R1_Y  = 382.27, 210.82
+JP1_X, JP1_Y = 382.27, 180.34
 
-# Mounting holes: bottom-right
-MH1_X, MH1_Y = 300.0, 245.0
-MH2_X, MH2_Y = 325.0, 245.0
+MX0, MY0    = 50.80, 30.48       # first cell (row 0, col 0)
+CELL_DX     = 35.56
+CELL_DY     = 17.78
+SW_PX  = 5.08                    # switch centre to pin tip
+D_DX   = 15.24                   # switch centre to diode centre
+D_PX   = 3.81                    # diode centre to pin tip
+SL     = 5.08                    # stub wire length
 
-# Solder jumpers
-JP_PL = 2.54     # jumper pin length
-JP_BW = 1.27     # jumper body half-width
-JP_PX = JP_BW + JP_PL   # 3.81 mm from centre to pin tip
-# JP2-JP6: SPI signal jumpers (vertical column between U1 and J1)
-JP_X  = 165.0
-JP_Y0 = 145.0    # Y of first SPI jumper (JP2/MOSI)
-JP_DY = 8.0      # vertical spacing between jumpers
-# JP1: LEFT detection jumper (below SPI jumpers)
-JP1_X, JP1_Y = 165.0, 200.0
-
-# Key matrix grid: top area (4×5)
-MX0, MY0    = 50.0, 30.0    # origin of first cell (row0, col0)
-CELL_DX     = 24.0           # horizontal cell spacing
-CELL_DY     = 18.0           # vertical cell spacing
-
-# In-cell offsets (SW + D in series, horizontal)
-SW_PX  = 5.08   # SW pin-tip distance from SW centre
-D_DX   = 12.0   # diode centre offset from SW centre
-D_PX   = 3.81   # diode pin-tip distance from D centre = BW(1.27) + PL(2.54)
-
-# Matrix definition: (row, col, sw_num, d_num) — 4×5 = 20 keys
-MATRIX = [
-    (0,0, 1, 1),(0,1, 2, 2),(0,2, 3, 3),(0,3, 4, 4),(0,4, 5, 5),
-    (1,0, 6, 6),(1,1, 7, 7),(1,2, 8, 8),(1,3, 9, 9),(1,4,10,10),
-    (2,0,11,11),(2,1,12,12),(2,2,13,13),(2,3,14,14),(2,4,15,15),
-    (3,0,16,16),(3,1,17,17),(3,2,18,18),(3,3,19,19),(3,4,20,20),
-]
-
-# SW21 extra key: placed below the matrix grid
-SW21_X, SW21_Y = MX0, MY0 + 4 * CELL_DY + 6.0   # one row below row3 with extra gap
-D21_X,  D21_Y  = SW21_X + D_DX, SW21_Y
+N_ROWS, N_COLS = 4, 5
 
 # ─── Coordinate helpers ──────────────────────────────────────────────────────
-def sm_left_y(n):    return SM_Y0 - (n - 1) * SM_STEP
-def sm_right_y(n):   return SM_Y0 - (n - 13) * SM_STEP
-def u1L(n):          return U1_X - SM_PX, U1_Y - sm_left_y(n)
-def u1R(n):          return U1_X + SM_PX, U1_Y - sm_right_y(n)
-def j1y(n):          return J1_Y0 - (n - 1) * J1_STEP
-def j1L(n):          return J1_X - J1_PX, J1_Y - j1y(n)
-def j2y(n):          return J2_Y0 - (n - 1) * J2_STEP
-def j2L(n):          return J2_X - J2_PX, J2_Y - j2y(n)
-def cell_sw(row, col):
-    cx = MX0 + col * CELL_DX
-    cy = MY0 + row * CELL_DY
-    return cx, cy
-def cell_d(row, col):
-    cx, cy = cell_sw(row, col)
-    return cx + D_DX, cy
+def u1_pin(n):
+    """(x, y, left?) of a U1 pin tip on the sheet."""
+    left = n <= 12
+    y = U1_Y - SM_Y0 + (n - 1 if left else n - 13) * SM_STEP
+    return U1_X + (-SM_PX if left else SM_PX), y, left
+
+def box_pin_y(n, count):
+    """Pin n of a one-sided box symbol, relative to its centre, y up."""
+    return ((count - 1) // 2 - (n - 1)) * 2.54
 
 # ─── Symbol helpers ──────────────────────────────────────────────────────────
 def pin(angle, x, y, length, name, number, ptype="passive"):
@@ -156,7 +135,7 @@ def junction(x, y):
     return f'  (junction (at {x:.4f} {y:.4f}) (diameter 0) (color 0 0 0 0) (uuid "{uid()}"))\n'
 
 def pwr_flag(x, y, flg_id, rot=0):
-    return (f'  (symbol (lib_id "power:PWR_FLAG") (at {x:.4f} {y:.4f} {rot}) (unit 1)\n'
+    return (f'  (symbol (lib_id "roba:PWR_FLAG") (at {x:.4f} {y:.4f} {rot}) (unit 1)\n'
             f'    (in_bom yes) (on_board yes) (dnp no) (uuid "{uid()}")\n'
             f'    (property "Reference" "{flg_id}" (at {x:.4f} {y:.4f} {rot})\n'
             f'      (effects (font (size 1.27 1.27)) (hide yes)))\n'
@@ -165,7 +144,7 @@ def pwr_flag(x, y, flg_id, rot=0):
             f'  )\n')
 
 def power_sym(x, y, value, pwr_id, rot=0):
-    return (f'  (symbol (lib_id "power:{value}") (at {x:.4f} {y:.4f} {rot}) (unit 1)\n'
+    return (f'  (symbol (lib_id "roba:{value}") (at {x:.4f} {y:.4f} {rot}) (unit 1)\n'
             f'    (in_bom yes) (on_board yes) (dnp no) (uuid "{uid()}")\n'
             f'    (property "Reference" "{pwr_id}" (at {x:.4f} {y:.4f} {rot})\n'
             f'      (effects (font (size 1.27 1.27)) (hide yes)))\n'
@@ -173,109 +152,68 @@ def power_sym(x, y, value, pwr_id, rot=0):
             f'      (effects (font (size 1.27 1.27))))\n'
             f'  )\n')
 
-# ─── Library symbol definitions ──────────────────────────────────────────────
+# Footprints in roba.pretty, by reference; the PCB generator uses the same names
+FOOTPRINTS = {"U1": "SuperMini_nRF52840_reversible", "J1": "pmw3610_connector",
+              "J2": "JST_S2B-PH-SM4-TB_reversible", "SW21": "MSK-12C02_reversible",
+              "RSW1": "SW_PUSH_6x3.5mm_reversible", "C1": "C_0603_back", "C2": "C_0603_back",
+              "Q1": "SOT-23_back", "R1": "R_0603_back", "JP1": "SolderJumper_back"}
 
+
+def footprint_of(ref):
+    default = {"SW": "SW_Choc_reversible", "D": "D_SOD-123_reversible"}
+    return "roba:" + FOOTPRINTS.get(ref, default.get(ref.rstrip("0123456789"), ""))
+
+
+# ─── Library symbol definitions ──────────────────────────────────────────────
 def lib_supermini():
     bh = SM_Y0 + SM_STEP / 2
-    px = SM_PX
-    left_pins = [
-        (1,  "COL0/P0.06",   "bidirectional"),
-        (2,  "COL1/P0.08",   "bidirectional"),
-        (3,  "GND",          "power_in"),
-        (4,  "GND",          "power_in"),
-        (5,  "COL2/P0.17",   "bidirectional"),
-        (6,  "COL3/P0.20",   "bidirectional"),
-        (7,  "COL4/P0.22",   "bidirectional"),
-        (8,  "SW21/P0.24",   "bidirectional"),
-        (9,  "ROW0/P1.00",   "bidirectional"),
-        (10, "ROW1/P0.11",   "bidirectional"),
-        (11, "MOTION/P1.04", "input"),
-        (12, "NCS/P1.06",    "output"),
-    ]
-    right_pins = [
-        (13, "ROW2/P0.09",  "bidirectional"),
-        (14, "MOSI/P0.10",  "output"),
-        (15, "MISO/P1.11",  "input"),
-        (16, "SCK/P1.13",   "output"),
-        (17, "ROW3/P1.15",  "bidirectional"),
-        (18, "LEFT_DET/P0.02", "bidirectional"),
-        (19, "P0.29",       "bidirectional"),
-        (20, "P0.31",       "bidirectional"),
-        (21, "VCC",         "power_out"),
-        (22, "RST",         "input"),
-        (23, "GND",         "power_in"),
-        (24, "BATIN/P0.04", "input"),
-    ]
-    L = []
-    L.append('    (symbol "roba:SuperMini_nRF52840"\n')
-    L.append('      (in_bom yes) (on_board yes)\n')
-    L.append('      (property "Reference" "U" (at 0 0 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Value" "SuperMini_nRF52840" (at 0 -2.54 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Footprint" "" (at 0 0 0)\n'
-             '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
-    L.append('      (symbol "SuperMini_nRF52840_0_1"\n')
-    L.append(f'        (rectangle (start {-SM_BW:.4f} {-bh:.4f}) (end {SM_BW:.4f} {bh:.4f})\n'
-              '          (stroke (width 0)) (fill (type background)))\n')
-    for n, name, ptype in left_pins:
-        L.append(pin(0, -px, sm_left_y(n), SM_PL, name, str(n), ptype))
-    for n, name, ptype in right_pins:
-        L.append(pin(180, px, sm_right_y(n), SM_PL, name, str(n), ptype))
+    ptype = {"GND": "power_in", "VCC": "power_out", "BATIN": "passive", "RST": "passive"}
+    L = ['    (symbol "roba:SuperMini_nRF52840"\n'
+         '      (in_bom yes) (on_board yes)\n'
+         '      (property "Reference" "U" (at 0 0 0)\n'
+         '        (effects (font (size 1.27 1.27))))\n'
+         '      (property "Value" "SuperMini_nRF52840" (at 0 -2.54 0)\n'
+         '        (effects (font (size 1.27 1.27))))\n'
+         '      (property "Footprint" "" (at 0 0 0)\n'
+         '        (effects (font (size 1.27 1.27)) (hide yes)))\n'
+         '      (symbol "SuperMini_nRF52840_0_1"\n'
+         f'        (rectangle (start {-SM_BW:.4f} {-bh:.4f}) (end {SM_BW:.4f} {bh:.4f})\n'
+         '          (stroke (width 0)) (fill (type background)))\n']
+    for n, port in U1_PORTS.items():
+        x, y, left = u1_pin(n)
+        L.append(pin(0 if left else 180, x - U1_X, U1_Y - y, SM_PL, port, str(n),
+                     ptype.get(port, "bidirectional")))
     L.append('      )\n    )\n')
     return "".join(L)
 
 
-def lib_pmw3610():
-    bh = J1_Y0 + J1_STEP / 2
-    px = J1_PX
-    pins_def = [
-        (1, "GND",    "power_in"),
-        (2, "VCC",    "power_in"),
-        (3, "NC",     "no_connect"),
-        (4, "MOTION", "output"),
-        (5, "SCLK",   "input"),
-        (6, "MOSI",   "input"),
-        (7, "MISO",   "output"),
-        (8, "CS",     "input"),
-    ]
-    L = []
-    L.append('    (symbol "roba:PMW3610"\n')
-    L.append('      (in_bom yes) (on_board yes)\n')
-    L.append('      (property "Reference" "J" (at 0 0 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Value" "PMW3610" (at 0 -2.54 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Footprint" "" (at 0 0 0)\n'
-             '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
-    L.append('      (symbol "PMW3610_0_1"\n')
-    L.append(f'        (rectangle (start {-J1_BW:.4f} {-bh:.4f}) (end {J1_BW:.4f} {bh:.4f})\n'
-              '          (stroke (width 0)) (fill (type background)))\n')
-    for n, name, ptype in pins_def:
-        L.append(pin(0, -px, j1y(n), J1_PL, name, str(n), ptype))
+def lib_box(name, ref, pins):
+    """Box symbol with all pins on the left; pins = [(name, type), ...]."""
+    ys = [box_pin_y(n, len(pins)) for n in range(1, len(pins) + 1)]
+    L = [f'    (symbol "roba:{name}"\n'
+         '      (in_bom yes) (on_board yes)\n'
+         f'      (property "Reference" "{ref}" (at 0 0 0)\n'
+         '        (effects (font (size 1.27 1.27))))\n'
+         f'      (property "Value" "{name}" (at 0 -2.54 0)\n'
+         '        (effects (font (size 1.27 1.27))))\n'
+         '      (property "Footprint" "" (at 0 0 0)\n'
+         '        (effects (font (size 1.27 1.27)) (hide yes)))\n'
+         f'      (symbol "{name}_0_1"\n'
+         f'        (rectangle (start {-BOX_BW:.4f} {ys[-1] - 1.27:.4f}) '
+         f'(end {BOX_BW:.4f} {ys[0] + 1.27:.4f})\n'
+         '          (stroke (width 0)) (fill (type background)))\n']
+    for n, (pname, ptype) in enumerate(pins, 1):
+        L.append(pin(0, -BOX_PX, ys[n - 1], BOX_PL, pname, str(n), ptype))
     L.append('      )\n    )\n')
     return "".join(L)
 
 
-def lib_battery():
-    bh = J2_Y0 + J2_STEP / 2
-    px = J2_PX
-    L = []
-    L.append('    (symbol "roba:Battery_Connector"\n')
-    L.append('      (in_bom yes) (on_board yes)\n')
-    L.append('      (property "Reference" "J" (at 0 0 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Value" "JST-PH_2pin" (at 0 -2.54 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Footprint" "Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical" (at 0 0 0)\n'
-             '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
-    L.append('      (symbol "Battery_Connector_0_1"\n')
-    L.append(f'        (rectangle (start {-J2_BW:.4f} {-bh:.4f}) (end {J2_BW:.4f} {bh:.4f})\n'
-              '          (stroke (width 0)) (fill (type background)))\n')
-    L.append(pin(0, -px, j2y(1), J2_PL, "B+", "1", "passive"))
-    L.append(pin(0, -px, j2y(2), J2_PL, "B-", "2", "passive"))
-    L.append('      )\n    )\n')
-    return "".join(L)
+# Pin order of the old roBa's 7-pin sensor board. Net None = no connection.
+J1_PINS = [("SCLK", "SCLK"), ("CS", "CS"), ("GND", "GND"), ("VCC", "VCC"),
+           ("NC", None), ("SDIO", "SDIO"), ("MOTION", "MOTION")]
+J2_PINS = [("B+", "BATT"), ("B-", "GND")]
+SW21_PINS = [("ON", "SWON"), ("COM", "BATT"), ("OFF", "GATE")]
+Q1_PINS = [("G", "GATE"), ("S", "BATT"), ("D", "BATIN")]     # 1, 2, 3: AO3401A in SOT-23
 
 
 def lib_sw_push():
@@ -289,7 +227,7 @@ def lib_sw_push():
              '        (effects (font (size 1.27 1.27))))\n')
     L.append('      (property "Value" "SW_Push" (at 0 -2.032 0)\n'
              '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Footprint" "MX_Alps_Hybrid:MX-1U-NoLED" (at 0 0 0)\n'
+    L.append('      (property "Footprint" "" (at 0 0 0)\n'
              '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
     L.append('      (symbol "SW_Push_0_1"\n')
     L.append('        (circle (center -1.524 0) (radius 0.508)\n'
@@ -309,7 +247,7 @@ def lib_sw_push():
 
 
 def lib_diode():
-    """1N4148 diode symbol (A anode left, K cathode right)."""
+    """1N4148 diode symbol: pin 2 = anode, left; pin 1 = cathode, right."""
     PL = 2.54
     BW = 1.27
     px = BW + PL   # 3.81mm
@@ -320,7 +258,7 @@ def lib_diode():
              '        (effects (font (size 1.27 1.27))))\n')
     L.append('      (property "Value" "1N4148" (at 0 -2.032 0)\n'
              '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Footprint" "Diode_SMD:D_SOD-123" (at 0 0 0)\n'
+    L.append('      (property "Footprint" "" (at 0 0 0)\n'
              '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
     L.append('      (symbol "D_1N4148_0_1"\n')
     L.append('        (polyline (pts (xy -1.27 1.27) (xy -1.27 -1.27) (xy 1.27 0) (xy -1.27 1.27))\n'
@@ -331,17 +269,68 @@ def lib_diode():
              '          (stroke (width 0)) (fill (type none)))\n')
     L.append('        (polyline (pts (xy 1.27 0) (xy 3.81 0))\n'
              '          (stroke (width 0)) (fill (type none)))\n')
-    L.append(pin(0,   -px, 0, PL, "A", "A", "passive"))
-    L.append(pin(180,  px, 0, PL, "K", "K", "passive"))
+    L.append(pin(0,   -px, 0, PL, "A", "2", "passive"))
+    L.append(pin(180,  px, 0, PL, "K", "1", "passive"))
     L.append('      )\n    )\n')
     return "".join(L)
 
 
+def lib_symbol(name, ref, body, pins):
+    """Symbol from drawing commands and ready-made pins."""
+    return (f'    (symbol "roba:{name}"\n'
+            '      (in_bom yes) (on_board yes)\n'
+            f'      (property "Reference" "{ref}" (at 0 2.54 0)\n'
+            '        (effects (font (size 1.27 1.27))))\n'
+            f'      (property "Value" "{name}" (at 0 -2.54 0)\n'
+            '        (effects (font (size 1.27 1.27))))\n'
+            '      (property "Footprint" "" (at 0 0 0)\n'
+            '        (effects (font (size 1.27 1.27)) (hide yes)))\n'
+            f'      (symbol "{name}_0_1"\n{body}{"".join(pins)}      )\n    )\n')
+
+
+def polyline(points, width=0.0, fill="none"):
+    pts = " ".join(f"(xy {x} {y})" for x, y in points)
+    return f'        (polyline (pts {pts})\n          (stroke (width {width})) (fill (type {fill})))\n'
+
+
+def lib_pmos():
+    """P-channel MOSFET with body diode, drawn like KiCad's TP0610T / AO3401A."""
+    body = "".join((
+        polyline([(0.254, 1.905), (0.254, -1.905)], 0.254), polyline([(0.254, 0), (-2.54, 0)]),
+        *(polyline([(0.762, y + 0.508), (0.762, y - 0.508)], 0.254) for y in (1.778, 0, -1.778)),
+        polyline([(0.762, 1.778), (3.302, 1.778), (3.302, -1.778), (0.762, -1.778)]),
+        polyline([(2.286, 0), (1.27, 0.381), (1.27, -0.381), (2.286, 0)], fill="outline"),
+        polyline([(2.54, 2.54), (2.54, 1.778)]),
+        polyline([(2.54, -2.54), (2.54, 0), (0.762, 0)]),
+        polyline([(2.794, -0.381), (3.81, -0.381)]),
+        polyline([(3.302, -0.381), (2.921, 0.254), (3.683, 0.254), (3.302, -0.381)])))
+    at = {"G": (0, -5.08, 0), "S": (90, 2.54, -5.08), "D": (270, 2.54, 5.08)}
+    return lib_symbol("Q_PMOS_GSD", "Q", body, [
+        pin(*at[name], 2.54, name, str(n)) for n, (name, _) in enumerate(Q1_PINS, 1)])
+
+
+def lib_two_pins(name, ref, body):
+    return lib_symbol(name, ref, body, [pin(0, -D_PX, 0, 1.27, "~", "1"),
+                                        pin(180, D_PX, 0, 1.27, "~", "2")])
+
+
+def lib_resistor():
+    return lib_two_pins("R", "R", polyline(
+        [(-2.54, 1.016), (2.54, 1.016), (2.54, -1.016), (-2.54, -1.016), (-2.54, 1.016)], 0.254))
+
+
+def lib_jumper():
+    """Two solder pads with a gap: open."""
+    return lib_two_pins("SolderJumper_Open", "JP", "".join(
+        polyline([(s * x, y) for x, y in ((0.381, 1.016), (1.27, 1.016), (2.54, 0), (1.27, -1.016),
+                                          (0.381, -1.016), (0.381, 1.016))], fill="outline")
+        for s in (-1, 1)))
+
+
 def lib_capacitor():
     """100nF capacitor symbol (vertical, pin1 top / pin2 bottom)."""
-    PL = 1.524
-    BH = 1.016
-    py = BH + PL   # 2.54mm
+    PL = 1.27
+    py = C_PY      # must match the wiring in generate()
     L = []
     L.append('    (symbol "roba:C_100nF"\n')
     L.append('      (in_bom yes) (on_board yes)\n')
@@ -349,7 +338,7 @@ def lib_capacitor():
              '        (effects (font (size 1.27 1.27)) (justify left)))\n')
     L.append('      (property "Value" "100nF" (at 1.905 -0.508 0)\n'
              '        (effects (font (size 1.27 1.27)) (justify left)))\n')
-    L.append('      (property "Footprint" "Capacitor_SMD:C_0402_1005Metric" (at 0 0 0)\n'
+    L.append('      (property "Footprint" "" (at 0 0 0)\n'
              '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
     L.append('      (symbol "C_100nF_0_1"\n')
     L.append('        (polyline (pts (xy -2.032 0.508) (xy 2.032 0.508))\n'
@@ -360,62 +349,14 @@ def lib_capacitor():
              '          (stroke (width 0)) (fill (type none)))\n')
     L.append('        (polyline (pts (xy 0 -0.508) (xy 0 -2.54))\n'
              '          (stroke (width 0)) (fill (type none)))\n')
-    L.append(pin(90,  0,  py, PL, "+", "1", "passive"))
-    L.append(pin(270, 0, -py, PL, "-", "2", "passive"))
-    L.append('      )\n    )\n')
-    return "".join(L)
-
-
-def lib_mounting_hole():
-    """M2 mounting hole symbol (1 passive pin)."""
-    L = []
-    L.append('    (symbol "roba:MountingHole_M2"\n')
-    L.append('      (in_bom yes) (on_board yes)\n')
-    L.append('      (property "Reference" "MH" (at 0 3.556 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Value" "MountingHole_M2" (at 0 -3.556 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Footprint" "MountingHole:MountingHole_2mm_M2" (at 0 0 0)\n'
-             '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
-    L.append('      (symbol "MountingHole_M2_0_1"\n')
-    L.append('        (circle (center 0 0) (radius 2.0)\n'
-             '          (stroke (width 0.254)) (fill (type none)))\n')
-    L.append('        (circle (center 0 0) (radius 1.0)\n'
-             '          (stroke (width 0.254)) (fill (type none)))\n')
-    L.append(pin(270, 0, 2.54, 0, "M", "1", "passive"))
-    L.append('      )\n    )\n')
-    return "".join(L)
-
-
-def lib_jumper():
-    """Solder jumper symbol (2-pad, normally open)."""
-    px = JP_PX
-    L = []
-    L.append('    (symbol "roba:SolderJumper"\n')
-    L.append('      (in_bom yes) (on_board yes)\n')
-    L.append('      (property "Reference" "JP" (at 0 2.54 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Value" "SolderJumper" (at 0 -2.54 0)\n'
-             '        (effects (font (size 1.27 1.27))))\n')
-    L.append('      (property "Footprint" "Jumper:SolderJumper-2_P1.3mm_Open" (at 0 0 0)\n'
-             '        (effects (font (size 1.27 1.27)) (hide yes)))\n')
-    L.append('      (symbol "SolderJumper_0_1"\n')
-    L.append('        (polyline (pts (xy -1.27 -0.635) (xy -1.27 0.635))\n'
-             '          (stroke (width 0.254)) (fill (type none)))\n')
-    L.append('        (polyline (pts (xy 1.27 -0.635) (xy 1.27 0.635))\n'
-             '          (stroke (width 0.254)) (fill (type none)))\n')
-    L.append('        (polyline (pts (xy -1.27 0) (xy -0.508 0))\n'
-             '          (stroke (width 0.254) (type dash)) (fill (type none)))\n')
-    L.append('        (polyline (pts (xy 0.508 0) (xy 1.27 0))\n'
-             '          (stroke (width 0.254) (type dash)) (fill (type none)))\n')
-    L.append(pin(0,   -px, 0, JP_PL, "A", "1", "passive"))
-    L.append(pin(180,  px, 0, JP_PL, "B", "2", "passive"))
+    L.append(pin(270, 0,  py, PL, "+", "1", "passive"))
+    L.append(pin(90,  0, -py, PL, "-", "2", "passive"))
     L.append('      )\n    )\n')
     return "".join(L)
 
 
 def lib_power_vcc():
-    return """    (symbol "power:VCC"
+    return """    (symbol "roba:VCC"
       (power) (pin_names (offset 0)) (in_bom yes) (on_board yes)
       (property "Reference" "#PWR" (at 0 -1.905 0)
         (effects (font (size 1.27 1.27)) (hide yes)))
@@ -434,7 +375,7 @@ def lib_power_vcc():
 """
 
 def lib_pwr_flag():
-    return """    (symbol "power:PWR_FLAG"
+    return """    (symbol "roba:PWR_FLAG"
       (power) (pin_names (offset 0)) (in_bom yes) (on_board yes)
       (property "Reference" "#FLG" (at 0 1.905 0)
         (effects (font (size 1.27 1.27)) (hide yes)))
@@ -452,7 +393,7 @@ def lib_pwr_flag():
 """
 
 def lib_power_gnd():
-    return """    (symbol "power:GND"
+    return """    (symbol "roba:GND"
       (power) (pin_names (offset 0)) (in_bom yes) (on_board yes)
       (property "Reference" "#PWR" (at 0 -1.905 0)
         (effects (font (size 1.27 1.27)) (hide yes)))
@@ -472,307 +413,151 @@ def lib_power_gnd():
 # ─── Component instance helpers ──────────────────────────────────────────────
 
 def inst(lib_id, ref, value, x, y, rot=0, ref_dy=-2.54, val_dy=2.54,
-         footprint="", extra_props=""):
+         extra_props="", dnp=False, in_bom=True):
     return (f'  (symbol (lib_id "{lib_id}") (at {x:.4f} {y:.4f} {rot}) (unit 1)\n'
-            f'    (in_bom yes) (on_board yes) (dnp no) (uuid "{uid()}")\n'
+            f'    (in_bom {"yes" if in_bom else "no"}) (on_board yes) (dnp {"yes" if dnp else "no"}) '
+            f'(uuid "{uid()}")\n'
             f'    (property "Reference" "{ref}" (at {x:.4f} {y+ref_dy:.4f} {rot})\n'
             f'      (effects (font (size 1.27 1.27))))\n'
             f'    (property "Value" "{value}" (at {x:.4f} {y+val_dy:.4f} {rot})\n'
             f'      (effects (font (size 1.27 1.27))))\n'
-            f'    (property "Footprint" "{footprint}" (at {x:.4f} {y:.4f} {rot})\n'
+            f'    (property "Footprint" "{footprint_of(ref)}" (at {x:.4f} {y:.4f} {rot})\n'
             f'      (effects (font (size 1.27 1.27)) (hide yes)))\n'
             f'{extra_props}'
             f'  )\n')
 
 
+
 # ─── Main generate ───────────────────────────────────────────────────────────
-
 def generate():
-    P = []
+    used = [p for p in GPIO_NETS if U1_PORTS[p] in ("P0.09", "P0.10", "GND", "VCC", "RST", "BATIN")]
+    slow = [p for p, net in GPIO_NETS.items() if net in ("SCLK", "SDIO") and p not in FAST_PINS]
+    if used or slow or len(set(GPIO_NETS.values())) != N_ROWS + N_COLS + 4:
+        raise SystemExit(f"bad GPIO_NETS: reserved pins {used}, slow SPI pins {slow}")
 
-    # ── Header ───────────────────────────────────────────────────────────────
-    P.append("""(kicad_sch (version 20231120) (generator eeschema) (generator_version "9.0")
+    P = [f"""(kicad_sch (version 20231120) (generator eeschema) (generator_version "9.0")
   (paper "A3")
   (title_block
-    (title "roBa v2 Custom PCB (SuperMini nRF52840)")
+    (title "roBa v2 Custom PCB (SuperMini nRF52840, reversible)")
     (date "2026-12-23")
-    (rev "1.0")
-    (comment 1 "SuperMini nRF52840 + PMW3610 + 21-key matrix (one half, reversible)")
-    (comment 2 "SPI: MOSI=P0.10  MISO=P1.11  SCK=P1.13  NCS=P1.06  MOTION=P1.04")
-    (comment 3 "Matrix: 4x5 + 1 extra (SW21 on P0.24).  Diode: 1N4148 SOD-123 (COL->SW->D->ROW)")
-    (comment 4 "Battery: JST-PH 2pin  B+=BATIN/P0.04  B-=GND")
+    (rev "2.0")
+    (comment 1 "One half. Right hand: F side up. Left hand: same PCB flipped, B side up")
+    (comment 2 "U1 on the left half: parts facing the PCB. J1 fitted on the right half only")
+    (comment 3 "Matrix 4x5, COL->SW->D->ROW. Diode: 1N4148 SOD-123")
+    (comment 4 "Battery: J2 -> SW21 -> JP1 (bridged) -> BATIN. Option: Q1 + R1 fitted, JP1 open")
   )
-""")
+"""]
+    symbols = [lib_supermini(),
+         lib_box("Trackball_Sensor", "J",
+                 [(n, "no_connect" if net is None else "passive") for n, net in J1_PINS]),
+         lib_box("Battery_Connector", "J", [(n, "passive") for n, _ in J2_PINS]),
+         lib_box("Power_Switch", "SW",
+                 [(n, "no_connect" if net is None else "passive") for n, net in SW21_PINS]),
+         lib_sw_push(), lib_diode(), lib_capacitor(), lib_pmos(), lib_resistor(), lib_jumper(),
+         lib_power_vcc(), lib_power_gnd(), lib_pwr_flag()]
+    P += ["  (lib_symbols\n", *symbols, "  )\n\n"]
+    pwr_count = 0
 
-    # ── lib_symbols ───────────────────────────────────────────────────────────
-    P.append("  (lib_symbols\n")
-    P.append(lib_supermini())
-    P.append(lib_pmw3610())
-    P.append(lib_battery())
-    P.append(lib_sw_push())
-    P.append(lib_diode())
-    P.append(lib_mounting_hole())
-    P.append(lib_power_vcc())
-    P.append(lib_power_gnd())
-    P.append(lib_pwr_flag())
-    P.append(lib_jumper())
-    P.append("  )\n\n")
+    def power(x, y, value, rot=0):
+        nonlocal pwr_count
+        pwr_count += 1
+        P.append(power_sym(x, y, value, f"#PWR{pwr_count:03d}", rot))
 
-    # ── U1: SuperMini nRF52840 ────────────────────────────────────────────────
+    def connect(x, y, left, net):
+        """Wire a horizontal pin to a power symbol, a net label or no-connect."""
+        d = -1 if left else 1
+        if net is None:
+            P.append(no_connect(x, y))
+        elif net in ("GND", "VCC"):
+            power(x + d * 2.54, y, net)
+            P.append(wire(x, y, x + d * 2.54, y))
+        else:
+            P.append(wire(x, y, x + d * SL, y))
+            P.append(label(net, x + d * SL, y, 180 if left else 0))
+
+    # ── U1 ───────────────────────────────────────────────────────────────────
     bh = SM_Y0 + SM_STEP / 2
     P.append(inst("roba:SuperMini_nRF52840", "U1", "SuperMini_nRF52840",
-                  U1_X, U1_Y, ref_dy=-(bh+2.0), val_dy=(bh+1.5)))
+                  U1_X, U1_Y, ref_dy=-(bh + 2.0), val_dy=(bh + 1.5)))
+    for n, port in U1_PORTS.items():
+        special = port if port in ("GND", "VCC", "RST", "BATIN") else None
+        connect(*u1_pin(n), special or GPIO_NETS.get(n))
 
-    # ── J1: PMW3610 ──────────────────────────────────────────────────────────
-    j1bh = J1_Y0 + J1_STEP / 2
-    P.append(inst("roba:PMW3610", "J1", "PMW3610",
-                  J1_X, J1_Y, ref_dy=-(j1bh+2.0), val_dy=(j1bh+1.5)))
+    # ── J1, J2, SW21 ─────────────────────────────────────────────────────────
+    for lib, ref, value, x, y, pins in (
+            ("Trackball_Sensor", "J1", "Trackball sensor (right half only)", J1_X, J1_Y, J1_PINS),
+            ("Battery_Connector", "J2", "JST-PH_2pin", J2_X, J2_Y, J2_PINS),
+            ("Power_Switch", "SW21", "MSK-12C02", SW21_X, SW21_Y, SW21_PINS)):
+        P.append(inst(f"roba:{lib}", ref, value, x, y,
+                      ref_dy=-box_pin_y(1, len(pins)) - 3.3,
+                      val_dy=-box_pin_y(len(pins), len(pins)) + 3.3))
+        for n, (_, net) in enumerate(pins, 1):
+            connect(x - BOX_PX, y - box_pin_y(n, len(pins)), True, net)
 
-    # ── J2: Battery connector ─────────────────────────────────────────────────
-    j2bh = J2_Y0 + J2_STEP / 2
-    P.append(inst("roba:Battery_Connector", "J2", "JST-PH_2pin",
-                  J2_X, J2_Y, ref_dy=-(j2bh+2.0), val_dy=(j2bh+1.5),
-                  footprint="Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical"))
+    # ── RSW1: reset button ───────────────────────────────────────────────────
+    P.append(inst("roba:SW_Push", "RSW1", "RESET", RSW_X, RSW_Y, ref_dy=-2.0, val_dy=2.0))
+    connect(RSW_X - SW_PX, RSW_Y, True, "RST")
+    connect(RSW_X + SW_PX, RSW_Y, False, "GND")
 
-    # ── C1, C2: decoupling capacitors ────────────────────────────────────────
-    P.append(inst("roba:C_100nF", "C1", "100nF", C1_X, C1_Y, ref_dy=-0.5, val_dy=0.5,
-                  footprint="Capacitor_SMD:C_0402_1005Metric"))
-    P.append(inst("roba:C_100nF", "C2", "100nF", C2_X, C2_Y, ref_dy=-0.5, val_dy=0.5,
-                  footprint="Capacitor_SMD:C_0402_1005Metric"))
-
-    # ── MH1, MH2: mounting holes ──────────────────────────────────────────────
-    P.append(inst("roba:MountingHole_M2", "MH1", "MountingHole_M2",
-                  MH1_X, MH1_Y, ref_dy=-4.0, val_dy=4.0,
-                  footprint="MountingHole:MountingHole_2mm_M2"))
-    P.append(inst("roba:MountingHole_M2", "MH2", "MountingHole_M2",
-                  MH2_X, MH2_Y, ref_dy=-4.0, val_dy=4.0,
-                  footprint="MountingHole:MountingHole_2mm_M2"))
-
-    SL = 5.08   # stub wire length
-
-    # ── SW1-SW20 and D1-D20 (4×5 matrix) ─────────────────────────────────────
-    for row, col, sn, dn in MATRIX:
-        cx, cy = cell_sw(row, col)
-        dx, dy = cell_d(row, col)
-        sw_ref = f"SW{sn}"
-        d_ref  = f"D{dn}"
-
-        P.append(inst("roba:SW_Push", sw_ref, "SW_Push", cx, cy,
-                      ref_dy=-2.0, val_dy=2.0,
-                      footprint="MX_Alps_Hybrid:MX-1U-NoLED"))
-
-        P.append(inst("roba:D_1N4148", d_ref, "1N4148", dx, dy,
-                      ref_dy=-2.0, val_dy=2.0,
-                      footprint="Diode_SMD:D_SOD-123"))
-
-        # Net labels: SW pin2 → D pinA (same net name links them)
-        net = f"SWD{sn}"
-        P.append(label(net, cx + SW_PX, cy, 0))
-        P.append(label(net, dx - D_PX, cy, 180))
-
-        # COL net label on SW pin1 (left side)
-        P.append(label(f"COL{col}", cx - SW_PX, cy, 180))
-
-        # ROW net label on D pinK (right side)
-        P.append(label(f"ROW{row}", dx + D_PX, cy, 0))
-
-    # ── SW21 + D21: extra key on P0.24 → ROW3 ────────────────────────────────
-    P.append(inst("roba:SW_Push", "SW21", "SW_Push", SW21_X, SW21_Y,
-                  ref_dy=-2.0, val_dy=2.0,
-                  footprint="MX_Alps_Hybrid:MX-1U-NoLED"))
-    P.append(inst("roba:D_1N4148", "D21", "1N4148", D21_X, D21_Y,
-                  ref_dy=-2.0, val_dy=2.0,
-                  footprint="Diode_SMD:D_SOD-123"))
-    # Net labels: SW21 pin2 → D21 pinA
-    P.append(label("SWD21", SW21_X + SW_PX, SW21_Y, 0))
-    P.append(label("SWD21", D21_X - D_PX, D21_Y, 180))
-    # SW21 net label on pin1 (left side) → connects to U1 pin8
-    P.append(label("SW21", SW21_X - SW_PX, SW21_Y, 180))
-    # ROW3 net label on D21 pinK (right side)
-    P.append(label("ROW3", D21_X + D_PX, D21_Y, 0))
-
-    # ── U1 pin connections ────────────────────────────────────────────────────
-
-    left_conns = {
-        1:  ("COL0",   "label"),
-        2:  ("COL1",   "label"),
-        3:  ("GND",    "power"),
-        4:  ("GND",    "power"),
-        5:  ("COL2",   "label"),
-        6:  ("COL3",   "label"),
-        7:  ("COL4",   "label"),
-        8:  ("SW21",   "label"),
-        9:  ("ROW0",   "label"),
-        10: ("ROW1",   "label"),
-        11: ("MOTION", "label"),
-        12: ("NCS",    "label"),
-    }
-    right_conns = {
-        13: ("ROW2",     "label"),
-        14: ("MOSI",     "label"),
-        15: ("MISO",     "label"),
-        16: ("SCK",      "label"),
-        17: ("ROW3",     "label"),
-        18: ("LEFT_DET", "label"),
-        19: (None,       "nc"),
-        20: (None,       "nc"),
-        21: ("VCC",      "power"),
-        22: (None,       "nc"),
-        23: ("GND",      "power"),
-        24: ("BATIN",    "label"),
-    }
-
-    pwr_count = [1]
-
-    def add_left(n, net, kind):
-        px, py = u1L(n)
-        if kind == "power":
-            pid = f"#PWR0{pwr_count[0]:02d}"
-            pwr_count[0] += 1
-            P.append(power_sym(px - 2.54, py, net, pid))
-            P.append(wire(px - 2.54, py, px, py))
-        elif kind == "label":
-            P.append(wire(px - SL, py, px, py))
-            P.append(label(net, px - SL, py, 180))
-        else:  # nc
-            P.append(no_connect(px, py))
-
-    def add_right(n, net, kind):
-        px, py = u1R(n)
-        if kind == "power":
-            pid = f"#PWR0{pwr_count[0]:02d}"
-            pwr_count[0] += 1
-            P.append(power_sym(px + 2.54, py, net, pid))
-            P.append(wire(px, py, px + 2.54, py))
-        elif kind == "label":
-            P.append(wire(px, py, px + SL, py))
-            P.append(label(net, px + SL, py, 0))
-        else:
-            P.append(no_connect(px, py))
-
-    for n, (net, kind) in left_conns.items():
-        add_left(n, net, kind)
-    for n, (net, kind) in right_conns.items():
-        add_right(n, net, kind)
-
-    # ── J1 PMW3610 connections ────────────────────────────────────────────────
-    j1_conns = {
-        1: ("GND",      "power"),
-        2: ("VCC",      "power"),
-        3: (None,       "nc"),
-        4: ("MOTION_S", "label"),   # via JP6
-        5: ("SCK_S",    "label"),   # via JP4
-        6: ("MOSI_S",   "label"),   # via JP2
-        7: ("MISO_S",   "label"),   # via JP3
-        8: ("NCS_S",    "label"),   # via JP5
-    }
-    for n, (net, kind) in j1_conns.items():
-        px, py = j1L(n)
-        if kind == "power":
-            pid = f"#PWR0{pwr_count[0]:02d}"
-            pwr_count[0] += 1
-            P.append(power_sym(px - 2.54, py, net, pid))
-            P.append(wire(px - 2.54, py, px, py))
-        elif kind == "label":
-            P.append(wire(px - SL, py, px, py))
-            P.append(label(net, px - SL, py, 180))
-        else:
-            P.append(no_connect(px, py))
-
-    # ── C1, C2 connections: VCC (top) + GND (bottom) ─────────────────────────
-    for cx, cy, ci in [(C1_X, C1_Y, "11"), (C2_X, C2_Y, "12")]:
-        P.append(power_sym(cx, cy - C_PY - 2.54, "VCC", f"#PWR0{pwr_count[0]:02d}"))
-        pwr_count[0] += 1
-        P.append(wire(cx, cy - C_PY - 2.54, cx, cy - C_PY))
-        P.append(power_sym(cx, cy + C_PY + 2.54, "GND", f"#PWR0{pwr_count[0]:02d}", rot=180))
-        pwr_count[0] += 1
-        P.append(wire(cx, cy + C_PY, cx, cy + C_PY + 2.54))
-
-    # ── J2 battery connections ────────────────────────────────────────────────
-    bp_x, bp_y = j2L(1)
-    P.append(wire(bp_x - SL, bp_y, bp_x, bp_y))
-    P.append(label("BATIN", bp_x - SL, bp_y, 180))
-    bm_x, bm_y = j2L(2)
-    P.append(power_sym(bm_x - 2.54, bm_y, "GND", f"#PWR0{pwr_count[0]:02d}"))
-    pwr_count[0] += 1
-    P.append(wire(bm_x - 2.54, bm_y, bm_x, bm_y))
-
-    # ── Solder jumpers: SPI signal routing (JP2-JP6) ──────────────────────────
-    spi_jumpers = [
-        ("JP2", "MOSI",   "MOSI_S"),
-        ("JP3", "MISO",   "MISO_S"),
-        ("JP4", "SCK",    "SCK_S"),
-        ("JP5", "NCS",    "NCS_S"),
-        ("JP6", "MOTION", "MOTION_S"),
-    ]
-    for i, (ref, mcu_net, sns_net) in enumerate(spi_jumpers):
-        jx = JP_X
-        jy = JP_Y0 + i * JP_DY
-        P.append(inst("roba:SolderJumper", ref, ref, jx, jy,
-                      ref_dy=-2.0, val_dy=2.0,
-                      footprint="Jumper:SolderJumper-2_P1.3mm_Open"))
-        P.append(label(mcu_net, jx - JP_PX, jy, 180))
-        P.append(label(sns_net, jx + JP_PX, jy, 0))
-
-    # ── JP1: LEFT detection jumper (bridge on left board only) ──────────────
-    P.append(inst("roba:SolderJumper", "JP1", "LEFT", JP1_X, JP1_Y,
-                  ref_dy=-2.0, val_dy=2.0,
-                  footprint="Jumper:SolderJumper-2_P1.3mm_Open"))
-    P.append(label("LEFT_DET", JP1_X - JP_PX, JP1_Y, 180))
-    P.append(power_sym(JP1_X + JP_PX + 2.54, JP1_Y, "GND", f"#PWR0{pwr_count[0]:02d}"))
-    pwr_count[0] += 1
-    P.append(wire(JP1_X + JP_PX, JP1_Y, JP1_X + JP_PX + 2.54, JP1_Y))
-
-    # ── PWR_FLAG: mark GND as driven ──────────────────────────────────────────
-    P.append(pwr_flag(C1_X + 2.54, C1_Y + C_PY + 2.54, "#FLG01"))
+    # ── C1, C2 ───────────────────────────────────────────────────────────────
+    for ref, x, y in (("C1", C1_X, C1_Y), ("C2", C2_X, C2_Y)):
+        P.append(inst("roba:C_100nF", ref, "100nF", x, y, ref_dy=-0.5, val_dy=0.5))
+        power(x, y - C_PY - 2.54, "VCC")
+        P.append(wire(x, y - C_PY - 2.54, x, y - C_PY))
+        power(x, y + C_PY + 2.54, "GND", rot=180)
+        P.append(wire(x, y + C_PY, x, y + C_PY + 2.54))
+    P.append(pwr_flag(C1_X + 2.54, C1_Y + C_PY + 2.54, "#FLG01"))     # GND is driven
     P.append(wire(C1_X, C1_Y + C_PY + 2.54, C1_X + 2.54, C1_Y + C_PY + 2.54))
 
-    # ── MH1, MH2: no-connect on mounting pin ─────────────────────────────────
-    P.append(no_connect(MH1_X, MH1_Y - 2.54))
-    P.append(no_connect(MH2_X, MH2_Y - 2.54))
+    # ── Key matrix ───────────────────────────────────────────────────────────
+    for row in range(N_ROWS):
+        for col in range(N_COLS):
+            n = N_COLS * row + col + 1
+            cx, cy = MX0 + col * CELL_DX, MY0 + row * CELL_DY
+            dx = cx + D_DX
+            P.append(inst("roba:SW_Push", f"SW{n}", "SW_Push", cx, cy, ref_dy=-2.0, val_dy=2.0))
+            P.append(inst("roba:D_1N4148", f"D{n}", "1N4148", dx, cy, ref_dy=-2.0, val_dy=2.0))
+            P.append(label(f"COL{col}", cx - SW_PX, cy, 180))
+            P.append(label(f"SWD{n}", cx + SW_PX, cy, 0))
+            P.append(wire(cx + SW_PX, cy, dx - D_PX, cy))
+            P.append(label(f"ROW{row}", dx + D_PX, cy, 0))
 
-    # ── Footer ───────────────────────────────────────────────────────────────
+    # ── Q1, R1, JP1: battery current through a MOSFET instead of SW21 ────────
+    P.append(inst("roba:Q_PMOS_GSD", "Q1", "AO3401A", Q1_X, Q1_Y, ref_dy=-7.62, val_dy=7.62, dnp=True))
+    connect(Q1_X - 5.08, Q1_Y, True, Q1_PINS[0][1])
+    connect(Q1_X + 2.54, Q1_Y + 5.08, False, Q1_PINS[1][1])
+    connect(Q1_X + 2.54, Q1_Y - 5.08, False, Q1_PINS[2][1])
+    P.append(inst("roba:R", "R1", "1M", R1_X, R1_Y, dnp=True))
+    connect(R1_X - D_PX, R1_Y, True, "GATE")
+    connect(R1_X + D_PX, R1_Y, False, "GND")
+    P.append(inst("roba:SolderJumper_Open", "JP1", "bridge if no Q1", JP1_X, JP1_Y, in_bom=False))
+    connect(JP1_X - D_PX, JP1_Y, True, "SWON")
+    connect(JP1_X + D_PX, JP1_Y, False, "BATIN")
+    P.append(f'  (text "Without Q1 and R1 (as built first): bridge JP1.\\n'
+             'With Q1 and R1 (always both): leave JP1 open." '
+             f'(at 332.74 227.33 0)\n    (effects (font (size 1.27 1.27)) (justify left)) (uuid "{uid()}"))\n')
+
     P.append(")\n")
-    return "".join(P)
+    library = "".join(symbols).replace('(symbol "roba:', '(symbol "')
+    return "".join(P), f"(kicad_symbol_lib (version 20231120) (generator roba)\n{library})\n"
+
+
+def write(path, text):
+    with open(path, "w") as f:
+        f.write(text)
 
 
 if __name__ == "__main__":
-    out = "/home/user/repos/make-keybord/roba_supermini.kicad_sch"
-    content = generate()
-    with open(out, "w") as f:
-        f.write(content)
-    print(f"Schematic written to: {out}")
-    print(f"File size: {len(content):,} bytes")
-    print()
-    print("Components:")
-    print("  U1  SuperMini nRF52840 socket")
-    print("  J1  PMW3610 (8-pin SPI sensor)")
-    print("  J2  Battery JST-PH 2-pin")
-    print("  C1,C2  100nF decoupling capacitors")
-    print("  SW1-SW20  Key switches (MX-compatible, 4x5 matrix)")
-    print("  SW21     Extra key (P0.24 -> D21 -> ROW3)")
-    print("  D1-D21   1N4148 diodes (SOD-123)")
-    print("  MH1,MH2  M2 mounting holes")
-    print("  JP1      LEFT detection solder jumper (P0.02 -> GND)")
-    print("  JP2-JP6  SPI signal solder jumpers (ball side only)")
-    print()
-    print("Reversible design:")
-    print("  JP1: bridge on LEFT board -> firmware detects left/right")
-    print("  JP2-JP6: bridge on BALL side -> routes SPI to PMW3610")
-    print("  Duplex matrix: firmware scans COL->ROW and ROW->COL")
-    print()
-    print("Pin assignments (SuperMini nRF52840):")
-    print("  Left : COL0(P0.06) COL1(P0.08) GND GND COL2(P0.17) COL3(P0.20)")
-    print("         COL4(P0.22) SW21(P0.24) ROW0(P1.00) ROW1(P0.11)")
-    print("         MOTION(P1.04) NCS(P1.06)")
-    print("  Right: ROW2(P0.09) MOSI(P0.10) MISO(P1.11) SCK(P1.13) ROW3(P1.15)")
-    print("         LEFT_DET(P0.02) NC(P0.29) NC(P0.31) VCC RST GND BATIN(P0.04)")
-    print()
-    print("Net labels:")
-    print("  COL0-4    column lines")
-    print("  ROW0-3    row lines")
-    print("  SW21      extra key direct GPIO")
-    print("  MOSI/MISO/SCK/NCS/MOTION  MCU-side SPI signals")
-    print("  MOSI_S/MISO_S/SCK_S/NCS_S/MOTION_S  sensor-side (via JP)")
-    print("  LEFT_DET  left detection (JP1 -> GND)")
-    print("  BATIN     battery positive (J2 pin1 -> SuperMini pin24)")
+    schematic, library = generate()
+    write(OUT_FILE, schematic)
+    write(SYM_LIB, library)
+    write(os.path.join(HERE, "sym-lib-table"),
+          '(sym_lib_table (version 7)\n  (lib (name "roba")(type "KiCad")'
+          '(uri "${KIPRJMOD}/roba.kicad_sym")(options "")(descr ""))\n)\n')
+    write(os.path.join(HERE, "fp-lib-table"),
+          '(fp_lib_table (version 7)\n  (lib (name "roba")(type "KiCad")'
+          '(uri "${KIPRJMOD}/roba.pretty")(options "")(descr ""))\n)\n')
+    print(f"Schematic written to: {OUT_FILE}")
+    print("GPIO map (U1 pin, port, net):")
+    for n, net in GPIO_NETS.items():
+        print(f"  {n:>2}  {U1_PORTS[n]}  {net}")

@@ -5,3 +5,4 @@ __pycache__/
 erc-report*.txt
 erc.json
 roBa_upstream/
+freerouting.log

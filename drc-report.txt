@@ -1,0 +1,11 @@
+** Drc report for roba_supermini.kicad_pcb **
+** Created on 2026-12-23T21:54:53+0900 **
+** Report includes: Errors, Warnings, Exclusions **
+
+** Found 0 DRC violations **
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** End of Report **

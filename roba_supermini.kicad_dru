@@ -1,0 +1,6 @@
+(version 1)
+# One spoke is enough for a GND pad: the pours are joined by many vias.
+# From the electrical team's logger-ext.kicad_dru.
+(rule "thermal_spokes"
+  (condition "A.Type == 'Zone'")
+  (constraint min_resolved_spokes 1))

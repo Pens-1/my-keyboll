@@ -1,0 +1,676 @@
+#!/usr/bin/env python3
+"""両用基板が、右手（F 面が上）と左手（裏返して B 面が上）の両方で成り立つかの確かめ（読むだけ）。
+生成器（gen_pcb_roba.py・route_pcb.py）の関数は使わない。比べる相手は、旧基板 roBa_R / roBa_L、
+marbastlib の Choc V2 ソケット（reference/marbastlib）、KiCad 付属の MSK12C02 と JST PH の足型、
+回路図のネットリスト、下に書いた部品の寸法とピンの並び。
+  1. キー: 中心（右 = 旧右基板、左 = 旧左基板の 20 キー）、向き、行と列
+  2. ソケット: 穴とパッドが、ソケット側から見て marbastlib の足型に合うか
+  3. ダイオード: 両面とも パッド 1 = カソード = ROW、印の向き
+  4. 電池: 両面とも、挿し口を同じ向きに見たとき ＋ が旧基板と同じ側か。電源スイッチのパッド・端子・レバー
+  5. マイコン: 右 = 部品面が上、左 = 部品面が基板側、で全ピンが回路図どおりか
+  6. センサ・コンデンサ・リセット・アンテナ・切り欠き・線幅・文字・長穴
+  7. 部品どうしの当たり: 左右それぞれ、上の面と下の面で、一番せまいすき間
+  8. 後付けの MOSFET（Q1・R1・JP1、全部 B 面）: 足型の向き、つなぎ方、
+     付ける・付けない と SW21 の入・切 の全部の組み合わせで電池がショートしないこと
+使い方: python3 -B check_reversible.py [基板のパス]   （NG があれば終了コード 1）
+書き方は電装の logger-ext/verify.py（OK / NG の行、最後に全体の合否）にそろえた。
+"""
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+import pcbnew
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PCB = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "roba_supermini.kicad_pcb")
+SCH = os.path.join(HERE, "roba_supermini.kicad_sch")
+OLD = os.path.join(HERE, "custom36_roba")
+F, B = pcbnew.F_Cu, pcbnew.B_Cu
+mm = pcbnew.ToMM
+ok_all = True
+
+KICAD_FP = "/usr/share/kicad/footprints"
+# Choc の端子の位置（スイッチの上から見て。marbastlib の SW_choc_v1+v2_1u と Kailh PG1350/PG1353 で共通）
+CHOC_PINS = [(-5.0, 3.8), (0.0, 5.9)]
+KEY_TURN = 180          # 足型の向き: 参照の足型はソケットが下（y 正）、この基板は上
+MIN_GAP = 0.2           # 部品どうしのすき間の下限
+# SuperMini nRF52840 の足。部品面から見て USB が上、上から下へ
+SM_LEFT = "P0.06 P0.08 GND GND P0.17 P0.20 P0.22 P0.24 P1.00 P0.11 P1.04 P1.06".split()
+SM_RIGHT = "BATIN GND RST VCC P0.31 P0.29 P0.02 P1.15 P1.13 P1.11 P0.10 P0.09".split()
+# メーカーの基板データ由来の寸法（1 番ピンの中心から。github.com/Silico-Biomancer/supermini-nrf52840-kicad）
+SM_PCB, SM_USB, SM_END, SM_HALF = 4.03, 4.55, 1.05, 9.02     # 端 / USB の先 / 12 番から反対の端 / 半幅
+# USB の金属の外形（1 番ピンの中心から見て USB 側が負）。2 つの足型と GCT USB4105 の長さ 7.35 の大きい方を取る
+SHELL_HALF, SHELL_FRONT, SHELL_REAR = 4.5, -4.95, 2.85
+
+
+def check(cond, msg):
+    global ok_all
+    print(("OK  " if cond else "NG  ") + msg)
+    ok_all &= bool(cond)
+
+
+def report(bad, msg):
+    """bad = 合わない物の一覧"""
+    check(not bad, msg + ("" if not bad else f" … 合わない物 {len(bad)}: {bad[:4]}"))
+
+
+class View:
+    """基板を、上になる面から見た座標（x 右、y 下）。左手は左右が逆になる。"""
+    def __init__(self, hand):
+        self.hand = hand
+        self.sx = 1 if hand == "右" else -1
+        self.lower = B if hand == "右" else F          # ソケット・ダイオード・電池の面
+        self.lower_silk = pcbnew.B_SilkS if hand == "右" else pcbnew.F_SilkS
+
+    def pt(self, v):
+        return self.sx * mm(v.x), mm(v.y)
+
+    def rot(self, deg):
+        return self.sx * deg
+
+
+def turn(x, y, deg):
+    """画面で反時計回りに deg だけ回す（y 下）"""
+    a = math.radians(deg)
+    return x * math.cos(a) + y * math.sin(a), -x * math.sin(a) + y * math.cos(a)
+
+
+def local(view, fp, v, centre=None):
+    """部品の中心から見た位置。部品の回転を戻す"""
+    cx, cy = view.pt(centre if centre is not None else fp.GetPosition())
+    x, y = view.pt(v)
+    return turn(x - cx, y - cy, -view.rot(fp.GetOrientationDegrees()))
+
+
+def key_centre(fp):
+    """真ん中の穴の中心"""
+    big = max((p for p in fp.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH
+               and p.GetDrillSize().x == p.GetDrillSize().y), key=lambda p: p.GetDrillSize().x)
+    return big.GetPosition()
+
+
+def netlist():
+    """{(部品, ピン番号): (ネット, ピンの名前)}"""
+    out = os.path.join(tempfile.mkdtemp(), "n.net")
+    subprocess.run(["kicad-cli", "sch", "export", "netlist", "-o", out, SCH], check=True, capture_output=True)
+    s = open(out, encoding="utf-8").read()
+    N = {}
+    for blk in s[s.index("(nets"):].split("(net (code")[1:]:
+        name = re.search(r'\(name "([^"]*)"', blk).group(1)
+        for r, p, f in re.findall(r'\(node \(ref "([^"]+)"\) \(pin "([^"]+)"\)(?: \(pinfunction "([^"]*)"\))?', blk):
+            N[(r, p)] = (name, f)
+    return N
+
+
+def nets_of(fp, layer=None):
+    return {p.GetNumber(): p.GetNetname() for p in fp.Pads()
+            if p.GetNumber() and (layer is None or p.IsOnLayer(layer))}
+
+
+def same_net(name, want):
+    if want is None or want.startswith("unconnected-"):
+        return name == "" or name.startswith("unconnected-")
+    return name == want
+
+
+def box(x1, y1, x2, y2):
+    return [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+
+
+def circle(x, y, r):
+    return [(x + r * math.cos(k * math.pi / 12), y + r * math.sin(k * math.pi / 12)) for k in range(24)]
+
+
+def gap(p, q):
+    """凸多角形どうしの距離。重なれば負（重なりの深さ）"""
+    deep = -1e9
+    for a in (p, q):
+        for (x1, y1), (x2, y2) in zip(a, a[1:] + a[:1]):
+            n = math.hypot(x2 - x1, y2 - y1)
+            u, v = (y2 - y1) / n, (x1 - x2) / n
+            pp, qq = [u * x + v * y for x, y in p], [u * x + v * y for x, y in q]
+            deep = max(deep, min(qq) - max(pp), min(pp) - max(qq))
+    if deep <= 0:
+        return deep
+
+    def near(pt, a, c):
+        dx, dy = c[0] - a[0], c[1] - a[1]
+        t = max(0, min(1, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / (dx * dx + dy * dy)))
+        return math.dist(pt, (a[0] + t * dx, a[1] + t * dy))
+    return min(near(pt, a, c) for m, n in ((p, q), (q, p)) for pt in m for a, c in zip(n, n[1:] + n[:1]))
+
+
+def edge_gap(board, pad):
+    """パッドの銅から基板の縁まで"""
+    line, shape = board.Outline(0), pcbnew.SHAPE_POLY_SET()
+    pad.TransformShapeToPolygon(shape, F, 0, 5000, pcbnew.ERROR_OUTSIDE)
+    pts = [shape.Outline(0).CPoint(i) for i in range(shape.Outline(0).PointCount())]
+    return mm(min(line.CSegment(i).Distance(p) for i in range(line.SegmentCount()) for p in pts))
+
+
+def option_shapes(fp, put):
+    """Q1・R1・JP1 の外形: 本体と、実際のパッド（B 面から見た形にして put に渡す）"""
+    body = {"Q1": box(-1.45, -1.52, 1.45, 1.52), "R1": box(-0.875, -0.475, 0.875, 0.475), "JP1": box(-1.15, -0.75, 1.15, 0.75)}
+    shapes = [put(fp, B, body[fp.GetReference()])]
+    for p in fp.Pads():
+        q = pcbnew.SHAPE_POLY_SET()
+        p.TransformShapeToPolygon(q, B, 0, 5000, pcbnew.ERROR_OUTSIDE)
+        shapes.append([(mm(q.Outline(0).CPoint(i).x), mm(q.Outline(0).CPoint(i).y)) for i in range(q.Outline(0).PointCount())])
+    return shapes
+
+
+def option(b, part, lever, N):
+    """== 8. 後付けの MOSFET。Q1 = P チャネル（AO3401A: 1 G、2 S、3 D）、R1 = 1 MΩ、JP1 = はんだジャンパ"""
+    print("== 8. 後付けの MOSFET（Q1・R1・JP1）")
+    pads = {(r, p.GetNumber()): p for r in ("Q1", "R1", "JP1") for p in part[r].Pads()}
+    net = {k: p.GetNetname() for k, p in pads.items()}
+    want = {("Q1", "1"): "/GATE", ("Q1", "2"): "/BATT", ("Q1", "3"): "/BATIN", ("R1", "1"): "/GATE", ("R1", "2"): "GND",
+            ("JP1", "1"): "/SWON", ("JP1", "2"): "/BATIN"}
+    report([(k, net.get(k)) for k in want if net.get(k) != want[k]] + [k for k in net if k not in want],
+           "Q1: G = GATE・S = BATT・D = BATIN、R1: GATE - GND、JP1: SWON - BATIN")
+    names = {p: N[("Q1", p)][1] for p in "123"}
+    lib = open(f"{KICAD_FP}/../symbols/Transistor_FET.kicad_sym", encoding="utf-8").read()
+    base = re.search(r'\(symbol "AO3401A"\s*\(extends "(\w+)"\)', lib).group(1)
+    at = lib.index(f'(symbol "{base}_1_1"')
+    kicad = {n: a for a, n in re.findall(r'\(name "([^"]+)".*?\(number "([^"]+)"', lib[at:lib.index("(embedded_fonts", at)], re.S)}
+    check(names == kicad, f"Q1 のピンの番号と名前が KiCad の AO3401A と同じ {names}")
+    report([r for r in ("Q1", "R1", "JP1") if any(p.IsOnLayer(F) or p.HasHole() for p in part[r].Pads())], "3 つとも B 面だけ")
+    check(part["Q1"].IsDNP() and part["R1"].IsDNP() and not part["JP1"].IsDNP(), "Q1・R1 は「付けない」（DNP）の印つき")
+    # 足型: KiCad の SOT-23 を B 面に裏返して重ねる（B 面から見て正しい並びか）
+    ref = pcbnew.FootprintLoad(f"{KICAD_FP}/Package_TO_SOT_SMD.pretty", "SOT-23_Handsoldering")
+    board = pcbnew.BOARD()
+    board.Add(ref)
+    ref.Flip(pcbnew.VECTOR2I(0, 0), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+    best = 9
+    for quarter in range(4):
+        ref.SetOrientationDegrees(90 * quarter)
+        c = part["Q1"].GetPosition()
+        best = min(best, max(mm((q.GetPosition() + c - pads[("Q1", q.GetNumber())].GetPosition()).EuclideanNorm()) for q in ref.Pads()))
+    check(best < 0.01, f"Q1 のパッドが、B 面から見て KiCad の SOT-23_Handsoldering と同じ並び（ずれ {best:.3f} mm）")
+    d = mm(pads[("JP1", "1")].GetEffectiveShape(B).GetClearance(pads[("JP1", "2")].GetEffectiveShape(B)))
+    check(0.2 <= d <= 0.4, f"JP1 のパッドの間 {d:.2f} mm（こてで橋渡しできる幅）")
+    widths = {}
+    for (r, n), p in pads.items():
+        if p.GetNetname() in ("/BATT", "/BATIN", "/SWON"):
+            widths[f"{r}.{n}"] = max((mm(t.GetWidth()) for t in b.GetTracks() if t.GetClass() == "PCB_TRACK" and t.GetNetname() == p.GetNetname()
+                                      and t.IsOnLayer(B) and t.GetEffectiveShape().Collide(p.GetEffectiveShape(B), 0)), default=0)
+    check(min(widths.values()) >= 0.4, "電池の線の幅: " + "、".join(f"{k} {v:.2f}" for k, v in widths.items()) + " mm（0.4 以上）")
+    silk = [t.GetText() for r in ("Q1", "R1", "JP1") for t in part[r].GraphicalItems()
+            if t.GetClass() == "PCB_TEXT" and t.GetLayer() == pcbnew.B_SilkS]
+    check(silk.count("${REFERENCE}") == 3 and "BRIDGE IF" in silk and "NO Q1" in silk, "B 面に Q1・R1・JP1 の名前と「BRIDGE IF NO Q1」の文字")
+
+    def joined(edges, start):
+        """start から辺（a, b, 逆も通れるか）をたどって届くネット"""
+        seen, todo = {start}, [start]
+        while todo:
+            n = todo.pop()
+            for a, c, both in edges:
+                for x, y in ((a, c),) + (((c, a),) if both else ()):
+                    if x == n and y not in seen:
+                        seen.add(y)
+                        todo.append(y)
+        return seen
+    pin = net.get
+    short, table = [], {}
+    for hand, throw in lever.items():
+        for q1 in (0, 1):
+            for r1 in (0, 1):
+                for jp in (0, 1):
+                    fixed = [(pin(("JP1", "1")), pin(("JP1", "2")), True)] if jp else []
+                    # 切り替えの途中で 3 つの端子が全部つながった場合も見る
+                    for pos, touch in (("入", ["入"]), ("切", ["切"]), ("途中", ["入", "切"])):
+                        wires = fixed + [("/BATT", throw[t], True) for t in touch if throw.get(t)]
+                        # ショート: Q1 は S と D が（壊れて G も）つながった一番悪い場合とする。1 MΩ は線とみなさない
+                        worst = wires + ([(pin(("Q1", "2")), pin(("Q1", "3")), True), (pin(("Q1", "2")), pin(("Q1", "1")), True)] if q1 else [])
+                        if "GND" in joined(worst, "/BATT"):
+                            short.append((hand, f"Q1={q1} R1={r1} JP1={jp} SW21={pos}"))
+                        if pos == "途中":
+                            continue
+                        # ゲートの電圧: 電池の ＋（G = S なら切れる）、GND（R1 を通して。入る）、どこにもつながらない
+                        power = joined(wires, "/BATT")
+                        gate, source, drain = (pin(("Q1", k)) for k in "123")
+                        pull = r1 and "GND" in (pin(("R1", "1")), pin(("R1", "2"))) and any(
+                            pin(("R1", k)) in joined(wires, gate) for k in "12")
+                        state = "なし" if not q1 else "切" if gate in power and source in power else "入" if pull else "不定"
+                        live = wires + ([(drain, source, state == "入")] if q1 else [])        # 内蔵ダイオードは D -> S
+                        on = "/BATIN" in joined(live, "/BATT")
+                        charge = "/BATT" in joined(live, "/BATIN")
+                        by_switch = "/BATIN" in joined(wires, "/BATT")       # 電流が SW21 を通る
+                        table.setdefault((q1, r1, jp), {})[hand, pos] = (
+                            "不定" if state == "不定" and not on else "出る" if on else "出ない",
+                            "SW21" if by_switch else "Q1" if on else "-", "できる" if charge else "できない")
+    report(short, "左右 × Q1 × R1 × JP1（各 有・無）× SW21（入・切・途中）の 48 通りで、BATT が GND とつながらない（Q1 が全端子ショートに壊れた場合も）")
+    report([k for k, v in table.items() if any(v["右", p] != v["左", p] for p in ("入", "切"))], "左右で動きが同じ")
+    print("      Q1 R1 JP1 | SW21 入: 電源・通り道・充電 | SW21 切")
+    for (q1, r1, jp), v in sorted(table.items()):
+        print(f"      {'有' if q1 else '無'} {'有' if r1 else '無'} {'橋' if jp else '開'}  | {'・'.join(v['右', '入'])} | {'・'.join(v['右', '切'])}")
+    check(all(table[0, 0, 1][h, "入"] == ("出る", "SW21", "できる") and table[0, 0, 1][h, "切"] == ("出ない", "-", "できない") for h in lever),
+          "Q1・R1 なし + JP1 橋渡し: 前の基板と同じ（入で SW21 を通って出る、切で切り離し）")
+    check(all(table[1, 1, 0][h, "入"] == ("出る", "Q1", "できる") and table[1, 1, 0][h, "切"] == ("出ない", "-", "できる") for h in lever),
+          "Q1・R1 あり + JP1 開: 入で Q1 を通って出る（SW21 に電池の電流は流れない）、切で出ない、切でも充電の向きはダイオードで通る")
+
+
+def collisions(b, part, keys, socket):
+    """== 7. 部品の外形どうし。高さは見ない（上から見て重ならなければよいとする、きつい側の見方）"""
+    print("== 7. 部品どうしのすき間（左右それぞれ、上の面と下の面）")
+
+    def put(fp, side, poly, extra=0, centre=None):
+        """付ける面から見た外形 -> 基板の座標"""
+        c = centre if centre is not None else fp.GetPosition()
+        s = -1 if side == B else 1
+        done = []
+        for x, y in poly:
+            x, y = turn(x, y, extra)
+            x, y = turn(s * x, y, fp.GetOrientationDegrees())
+            done.append((mm(c.x) + x, mm(c.y) + y))
+        return done
+
+    def fab_box(path, name, layer=pcbnew.F_Fab):
+        fp = pcbnew.FootprintLoad(f"{KICAD_FP}/{path}.pretty", name)
+        pts = [v for g in fp.GraphicalItems() if g.GetLayer() == layer and g.GetClass() == "PCB_SHAPE" for v in (g.GetStart(), g.GetEnd())]
+        return min(mm(v.x) for v in pts), min(mm(v.y) for v in pts), max(mm(v.x) for v in pts), max(mm(v.y) for v in pts)
+    # ソケット: marbastlib の F.Fab / F.CrtYd の線から。本体 2 つ + 端子 2 つ
+    socket_shape = [box(-2.304, 3.65, 2.446, 8.3), box(-1.5, 1.5, 7.504, 6.15), box(-4.104, 4.975, -2.3, 6.925), box(7.25, 2.775, 9.104, 4.725)]
+    jx1, jy1, jx2, jy2 = fab_box("Connector_JST", "JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal")
+    row = 2.85                                       # その足型の信号パッドの列（y = -2.85）。この基板とは 180° 逆向き
+    holes = [(f.GetReference(), circle(mm(p.GetPosition().x), mm(p.GetPosition().y), mm(p.GetDrillSize().x) / 2))
+             for f in b.GetFootprints() for p in f.Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH]
+    screws = [(r, circle(mm(f.GetPosition().x), mm(f.GetPosition().y), 3.5)) for r, f in part.items() if r[0] == "H"]
+
+    def tails(ref):
+        return [circle(mm(p.GetPosition().x), mm(p.GetPosition().y), mm(p.GetSize().x) / 2) for p in part[ref].Pads()]
+    u1, best = part["U1"], []
+    for hand, up, low in (("右", F, B), ("左", B, F)):
+        lower, upper = [], []
+        for fp in keys:
+            c, ref = key_centre(fp), fp.GetReference()
+            lower.append((ref, "ソケット", [put(fp, low, p, KEY_TURN, c) for p in socket_shape]))
+            upper.append((ref, "スイッチ", [put(fp, up, box(-7.5, -7.5, 7.5, 7.5), 0, c)]))
+            d = part["D" + ref[2:]]
+            lower.append((d.GetReference(), "ダイオード", [put(d, low, box(-1.925, -0.9, 1.925, 0.9))]))       # SOD-123
+        lower.append(("SW21", "SW21", [put(part["SW21"], low, p) for p in (box(-4.2, -1.45, 4.2, 1.45), box(-2.55, -2.6, 2.55, -1.4), box(-1.45, 1.4, 1.45, 2.85))]))
+        lower.append(("J2", "J2", [put(part["J2"], low, box(jx1, -jy2 - row, jx2, -jy1 - row)),
+                                   put(part["J2"], low, box(-1.5, -1.75, 1.5, 1.75)), put(part["J2"], low, box(-4.1, -7.45, 4.1, -4.05))]))
+        lower.append(("U1", "U1 の足", tails("U1")))
+        upper.append(("U1", "U1", [put(u1, up, box(-SM_HALF, -13.97 - SM_PCB, SM_HALF, 13.97 + SM_END))]))
+        for group in (lower, upper):
+            group.append(("RSW1", "RSW1", [put(part["RSW1"], F, box(-3, -1.75, 3, 1.75))] + tails("RSW1")))    # どちらの面にも付く
+            if hand == "右":
+                group.append(("J1", "J1", tails("J1")))
+            if (group is lower) == (low == B):
+                group += [(r, "Q1・R1・JP1", option_shapes(part[r], put)) for r in ("Q1", "R1", "JP1")]
+                group += [(r, "C1・C2", [put(part[r], B, box(-0.8, -0.4, 0.8, 0.4))] + [put(part[r], B, box(x - .475, -.5, x + .475, .5)) for x in (-.8, .8)])
+                          for r in ("C1", "C2")]
+        for name, group in (("下の面", lower), ("上の面", upper)):
+            least = {}
+
+            def note(kind, value, who):
+                if kind not in least or value < least[kind][0]:
+                    least[kind] = (value, who)
+            for i, (r1, k1, s1) in enumerate(group):
+                for r2, k2, s2 in group[i + 1:]:
+                    note(" - ".join(sorted((k1, k2))), min(gap(p, q) for p in s1 for q in s2), f"{r1}/{r2}")
+                if k1 not in ("ソケット", "スイッチ"):         # ほかの部品の穴（スイッチの軸や端子が通る）
+                    for r2, h in holes:
+                        if r2 != r1 and r2[0] != "H":
+                            note(f"{k1} - 穴", min(gap(p, h) for p in s1), f"{r1}/{r2}")
+                elif k1 == "ソケット":
+                    for r2, h in holes:
+                        if r2 != r1 and r2[0] != "H":
+                            note("ソケット - ほかの穴", min(gap(p, h) for p in s1), f"{r1}/{r2}")
+                if group is lower or k1 == "Q1・R1・JP1":
+                    for r2, h in screws:
+                        note(f"{k1} - M4 の座（7 mm）", min(gap(p, h) for p in s1), f"{r1}/{r2}")
+            rows = sorted((v, k, w) for k, (v, w) in least.items())
+            bad = [(k, w, round(v, 2)) for v, k, w in rows if v < MIN_GAP]
+            report(bad, f"{hand}手 {name}: 一番せまいのは {rows[0][1]} の {rows[0][0]:.2f} mm（{rows[0][2]}）、{MIN_GAP} mm 以上")
+            print("      " + "、".join(f"{k} {v:.2f}（{w}）" for v, k, w in rows[1:9]))
+            best.append(rows[0])
+    # 上の面の M4: スイッチの間なので、入る直径を出すだけ（基板の面でのスイッチは 13.9 mm 角）
+    low_body = [put(fp, F, box(-6.95, -6.95, 6.95, 6.95), 0, key_centre(fp)) for fp in keys]
+    size = {r: 2 * min(gap(p, circle(mm(f.GetPosition().x), mm(f.GetPosition().y), 0.01)) for p in low_body)
+            for r, f in part.items() if r[0] == "H"}
+    check(min(size.values()) >= 4.3, "上の面で M4 の軸（4.3 mm）が通る。スイッチに当たらない直径: " + "、".join(f"{r} {v:.1f}" for r, v in sorted(size.items())))
+    cap = [put(fp, F, box(-9, -9, 9, 9), 0, key_centre(fp)) for fp in keys]            # 18 mm のキーキャップ
+    tall = {"U1": put(u1, F, box(-SM_HALF, -13.97 - SM_PCB, SM_HALF, 13.97 + SM_END)), "RSW1": put(part["RSW1"], F, box(-3, -1.75, 3, 1.75))}
+    room = {r: min(gap(p, c) for c in cap) for r, p in tall.items()}
+    check(min(room.values()) >= 0.3, "キーキャップ（18 mm 角）とのすき間: " + "、".join(f"{r} {v:.2f} mm" for r, v in room.items()))
+    lap = min(gap(p, q) for i, p in enumerate(cap) for q in cap[i + 1:])
+    check(lap >= 0, f"キーキャップどうしのすき間 {lap:.2f} mm")
+
+
+def main():
+    b = pcbnew.LoadBoard(PCB)
+    old = {"右": pcbnew.LoadBoard(f"{OLD}/roBa_R/roba_R.kicad_pcb"),
+           "左": pcbnew.LoadBoard(f"{OLD}/roBa_L/roba_L.kicad_pcb")}
+    socket = pcbnew.FootprintLoad(f"{HERE}/reference/marbastlib", "SW_choc_v2_HS_CPG135001S30_1u")
+    N = netlist()
+    part = {f.GetReference(): f for f in b.GetFootprints()}
+    keys = [part[f"SW{n}"] for n in range(1, 21)]
+    views = [View("右"), View("左")]
+
+    # ---- 1. キー
+    print("== 1. キーの位置・向き・行列")
+    for view in views:
+        olds = [f for f in old[view.hand].GetFootprints()
+                if str(f.GetFPID().GetLibItemName()).startswith("SW_MX")]
+        opos = [(mm(key_centre(f).x), mm(key_centre(f).y), f) for f in olds]
+        npos = [view.pt(key_centre(f)) for f in keys]
+        # 右はそのまま。左は基板の原点が違うので、全キーに共通の平行移動を 1 つだけ許す
+        shift = (0.0, 0.0)
+        if view.hand == "左":
+            def hits(s):
+                return sum(min(math.dist((x + s[0], y + s[1]), o[:2]) for o in opos) < 0.3 for x, y in npos)
+            shift = max(((o[0] - npos[0][0], o[1] - npos[0][1]) for o in opos), key=hits)
+        worst, bad = 0.0, []
+        for fp, (x, y) in zip(keys, npos):
+            o = min(opos, key=lambda o: math.dist((x + shift[0], y + shift[1]), o[:2]))
+            d = math.dist((x + shift[0], y + shift[1]), o[:2])
+            # 向き: 親指の 2 つは旧 Choc と同じ角度、ほかの 18 個は全部同じ
+            thumb = str(o[2].GetFPID().GetLibItemName()) == "SW_MX_Choc"
+            turned = (view.rot(fp.GetOrientationDegrees()) - (o[2].GetOrientationDegrees() if thumb else 0) + 180) % 360 - 180
+            worst = max(worst, d)
+            if d > (0.01 if view.hand == "右" else 0.3) or \
+                    abs(turned) > (0.01 if view.hand == "右" else 1.01):
+                bad.append((fp.GetReference(), round(d, 3), round(turned, 1)))
+            if view.hand == "右":
+                num = o[2].GetReference()[2:]
+                col = nets_of(o[2])["1"]
+                row = nets_of(old["右"].FindFootprintByReference("D" + num))["1"]
+                d_new = part["D" + fp.GetReference()[2:]]
+                if (nets_of(fp)["1"].strip("/").upper(), nets_of(d_new)["1"].strip("/").upper()) != (col.upper(), row.upper()):
+                    bad.append((fp.GetReference(), "行列", col, row))
+        extra = "、行列" if view.hand == "右" else f"（旧左は {len(olds)} 個。残りはボール側の追加キー）"
+        report(bad, f"{view.hand}手: 20 キーの中心が旧{view.hand}基板と一致、向きは 18 個が 0°・親指が旧と同じ{extra}、最大のずれ {worst:.3f} mm")
+
+    # ---- 2. ソケット
+    print("== 2. ソケットの穴とパッド（スイッチの面から見て、ソケットは反対の面）")
+    ref_pad = {n: [q for q in socket.Pads() if q.GetNumber() == n and q.IsOnLayer(pcbnew.F_Mask)
+                   and q.GetAttribute() == pcbnew.PAD_ATTRIB_SMD] for n in "12"}
+    ref_hole = [(mm(q.GetPosition().x), mm(q.GetPosition().y), mm(q.GetDrillSize().x) / 2) for q in socket.Pads()
+                if q.HasHole() and q.GetNumber() != "MP"]           # MP = 3 本目の足。買ったスイッチにはない
+    old_fp = pcbnew.FootprintLoad(f"{OLD}/_kicad_footprints", "SW_MX_Choc")
+    old_at = [(mm(q.GetPosition().x), mm(q.GetPosition().y) + 0.025) for q in old_fp.Pads()]   # 原点は 0.025 ずれ
+    want = [(mm(q.GetPosition().x), -mm(q.GetPosition().y)) for n in "12" for q in ref_pad[n]] + \
+           [(x, -y) for x, y, _ in ref_hole]
+    far = max(min(math.dist(w, o) for o in old_at) for w in want)
+    check(len(want) == 5 and far < 0.1, f"参照の足型（marbastlib）と旧 SW_MX_Choc の Choc 部分が一致、最大の差 {far:.3f} mm")
+
+    def spot(view, fp, x, y, seen_from_socket=True):
+        """参照の足型の座標 -> 基板の座標"""
+        x = -x if seen_from_socket else x
+        vx, vy = turn(x, y, KEY_TURN + view.rot(fp.GetOrientationDegrees()))
+        c = key_centre(fp)
+        return pcbnew.VECTOR2I(c.x + pcbnew.FromMM(view.sx * vx), c.y + pcbnew.FromMM(vy))
+
+    for view in views:
+        bad_pad, bad_hole, bad_net, least = [], [], [], 1.0
+        for fp in keys:
+            ref = fp.GetReference()
+            pads = [p for p in fp.Pads() if p.GetNumber() and p.IsOnLayer(view.lower)]
+            holes = [p.GetEffectiveHoleShape() for p in fp.Pads() if p.HasHole()]
+            if len(pads) != 2:
+                bad_pad.append((ref, "パッドの数"))
+            for n in "12":
+                for q in ref_pad[n]:
+                    # 参照のパッドの面積のうち、新しいパッドが覆う割合（10 × 10 の升で数える）
+                    mine, hit = [p for p in pads if p.GetNumber() == n], 0
+                    for i in range(10):
+                        for j in range(10):
+                            pos = spot(view, fp, mm(q.GetPosition().x) + mm(q.GetSize().x) * (i - 4.5) / 10,
+                                       mm(q.GetPosition().y) + mm(q.GetSize().y) * (j - 4.5) / 10)
+                            hit += any(p.GetEffectiveShape(view.lower).Collide(pos, 0) for p in mine)
+                    least = min(least, hit / 100)
+                    if hit < 85:
+                        bad_pad.append((ref, n, f"{hit} %"))
+            for x, y, rad in ref_hole:
+                if not all(any(h.Collide(spot(view, fp, x + (rad - .02) * math.cos(k * math.pi / 12),
+                                              y + (rad - .02) * math.sin(k * math.pi / 12)), 0) for h in holes)
+                           for k in range(24)):
+                    bad_hole.append((ref, x, y))
+            for x, y in CHOC_PINS:          # 端子の中心から半径 1 mm が穴の中（ソケットの筒が入る）
+                if not all(any(h.Collide(spot(view, fp, x + math.cos(k), y + math.sin(k), False), 0) for h in holes)
+                           for k in range(6)):
+                    bad_hole.append((ref, "端子", x, y))
+            on = nets_of(fp, view.lower)
+            if on.get("1") != N[(ref, "1")][0] or on.get("2") != N[(ref, "2")][0] or \
+                    not on["1"].startswith("/COL") or on["2"] != nets_of(part["D" + ref[2:]])["2"]:
+                bad_net.append((ref, on))
+        report(bad_pad, f"{view.hand}手: 参照のパッドを同じ番号で覆う（一番少ない所で {100 * least:.0f} %、85 % 以上）")
+        report(bad_hole, f"{view.hand}手: 参照の穴（中央 5.0、端子 3.0 × 2）と Choc の端子の位置が全部開いている")
+        report(bad_net, f"{view.hand}手: パッド 1 = COL、パッド 2 = ダイオードのアノード")
+    left_over = [(p.GetParentFootprint().GetReference()) for f in keys for p in f.Pads()
+                 if p.HasHole() and p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
+    report(left_over, "ソケットの穴は全部めっきなし（反対の手の端子と導通しない）")
+    near = []
+    for fp in b.GetFootprints():
+        for h in fp.Pads():
+            if h.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH:
+                continue
+            for p in b.GetPads():
+                if p.GetNumber() and (p.GetPosition() - h.GetPosition()).EuclideanNorm() < pcbnew.FromMM(12):
+                    for L in (F, B):
+                        if p.IsOnLayer(L) and p.GetEffectiveShape(L).Collide(h.GetEffectiveHoleShape(), pcbnew.FromMM(0.249)):
+                            near.append((fp.GetReference(), p.GetParentFootprint().GetReference(), p.GetNumber()))
+    report(near, "めっきなしの穴とすべてのパッドの間隔 0.25 mm 以上（両面）")
+
+    # ---- 3. ダイオード
+    print("== 3. ダイオードの向き")
+    for view in views:
+        bad = []
+        for n in range(1, 21):
+            fp = part[f"D{n}"]
+            smd = {p.GetNumber(): p for p in fp.Pads()
+                   if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.IsOnLayer(view.lower)}
+            k, a = smd["1"], smd["2"]
+            if not (k.GetNetname() == N[(f"D{n}", "1")][0] and N[(f"D{n}", "1")][1] == "K" and k.GetNetname().startswith("/ROW")
+                    and a.GetNetname() == N[(f"D{n}", "2")][0] == N[(f"SW{n}", "2")][0]):
+                bad.append((f"D{n}", "ネット"))
+            # 印: 部品の軸に直角な線のうち一番外の線（閉じた端）がカソード側
+            ax = [local(view, fp, p.GetPosition())[0] for p in (k, a)]
+            ends = []
+            for g in fp.GraphicalItems():
+                if g.GetLayer() == view.lower_silk and g.GetClass() == "PCB_SHAPE":
+                    (x1, _), (x2, _) = (local(view, fp, v) for v in (g.GetStart(), g.GetEnd()))
+                    if abs(x1 - x2) < 0.01:
+                        ends.append(x1)
+            if not ends or max(ends, key=abs) * ax[0] <= 0 or ax[0] * ax[1] >= 0:
+                bad.append((f"D{n}", "印"))
+        report(bad, f"{view.hand}手: 20 個とも、付ける面でパッド 1 = カソード = ROW、カソードの印も同じ側")
+
+    # ---- 4. 電池
+    print("== 4. 電池と電源スイッチ")
+
+    def plus_side(pads, sx, plus):
+        """付ける面から見て挿し口（補強パッドの側）を上にしたとき、＋ が左なら -1、右なら +1"""
+        pt = lambda p: (sx * mm(p.GetPosition().x), mm(p.GetPosition().y))
+        con = [p for p in pads if mm(max(p.GetSize().x, p.GetSize().y)) == 3.5]
+        tab = [p for p in pads if p not in con]
+        cx, cy = (sum(pt(p)[i] for p in con) / 2 for i in (0, 1))
+        ux, uy = (sum(pt(p)[i] for p in tab) / 2 - (cx, cy)[i] for i in (0, 1))
+        px, py = pt(next(p for p in con if p.GetNetname() == plus))
+        right = (-uy, ux)                       # 上向き (ux, uy) に対する右（y 下）
+        return math.copysign(1, (px - cx) * right[0] + (py - cy) * right[1])
+    want = plus_side(list(old["右"].FindFootprintByReference("BT1").Pads()), -1, "Bat")   # 旧は B 面
+    for view in views:
+        pads = [p for p in part["J2"].Pads() if p.IsOnLayer(view.lower)]
+        got = plus_side(pads, -view.sx, "/BATT")          # 下の面を、その面の側から見る
+        silk = [t for t in part["J2"].GraphicalItems() if t.GetClass() == "PCB_TEXT"
+                and t.GetLayer() == view.lower_silk and t.GetText() == "+"]
+        plus = next(p for p in pads if p.GetNetname() == "/BATT")
+        minus = next(p for p in pads if p.GetNetname() == "GND")
+        neg = [t for t in part["J2"].GraphicalItems() if t.GetClass() == "PCB_TEXT"
+               and t.GetLayer() == view.lower_silk and t.GetText() == "-"]
+        d = [(silk[0].GetPosition() - p.GetPosition()).EuclideanNorm() for p in (plus, minus)]
+        e = [(neg[0].GetPosition() - p.GetPosition()).EuclideanNorm() for p in (plus, minus)]
+        check(got == want and d[0] < d[1] and e[1] < e[0],
+              f"{view.hand}手: ＋ は挿し口を上にして{'左' if got < 0 else '右'}（旧基板も{'左' if want < 0 else '右'}）、＋ と − の印も合う")
+    # 電源スイッチ: 付ける面から見た KiCad の足型を、レバーが基板の左の縁（F から見て -x）を向くように置く
+    msk = pcbnew.FootprintLoad(f"{KICAD_FP}/Button_Switch_SMD.pretty", "SW_SPDT_Shouhan_MSK12C02")
+    sw21 = part["SW21"]
+    pegs = [p for p in sw21.Pads() if p.HasHole()]
+    mid = pcbnew.VECTOR2I(sum(p.GetPosition().x for p in pegs) // 2, sum(p.GetPosition().y for p in pegs) // 2)
+    left_edge = mm(b.GetBoardEdgesBoundingBox().GetCenter().x)
+    for d in b.GetDrawings():                       # スイッチの高さで一番近い縁
+        if d.GetLayer() == pcbnew.Edge_Cuts and min(d.GetStart().y, d.GetEnd().y) <= mid.y <= max(d.GetStart().y, d.GetEnd().y):
+            left_edge = min(left_edge, mm(d.GetStart().x))
+    side, lever = {}, {}
+    for view in views:
+        m = -1 if view.lower == B else 1
+
+        def at(x, y):
+            """足型の座標（レバーは +y）-> 基板: +y が -x になる。B 面なら x が裏返る"""
+            return pcbnew.VECTOR2I(mid.x - pcbnew.FromMM(y), mid.y + pcbnew.FromMM(m * x))
+        bad, nets = [], {}
+        for q in msk.Pads():
+            x, y, w, h = (mm(v) for v in (*q.GetPosition(), *q.GetSize()))
+            if q.HasHole():
+                hit = [p for p in pegs if (p.GetPosition() - at(x, y)).EuclideanNorm() < 20000 and p.GetDrillSize().x >= q.GetDrillSize().x]
+            else:
+                hit = [p for p in sw21.Pads() if p.IsOnLayer(view.lower) and not p.HasHole() and all(
+                    p.GetEffectiveShape(view.lower).Collide(at(x + w * i, y + h * j), 0) for i in (-.45, .45) for j in (-.45, .45))]
+                nets[q.GetNumber()] = hit[0].GetNetname() if hit else None
+            if len(hit) != 1:
+                bad.append((q.GetNumber() or "穴", x, y))
+        report(bad, f"{view.hand}手: SW21 の穴とパッドが KiCad の MSK12C02 と一致（レバーは基板の左の縁の側）")
+        throws = [n for n in "13" if nets.get(n) == "/SWON"]
+        check(nets.get("2") == "/BATT" and len(throws) == 1 and nets["1" if throws == ["3"] else "3"] == "/GATE",
+              f"{view.hand}手: 共通端子（2）= BATT、片方の端子 = SWON、もう片方 = GATE（{nets}）")
+        throws = throws or ["3" if view.lower == F else "1"]
+        # 端子のある側（基板の y）-> ネット。レバーを倒した側の端子が共通端子とつながる
+        lever[view.hand] = {("入" if at({"1": -2.25, "3": 2.25}[n], 0).y > mid.y else "切"): nets.get(n) for n in "13"}
+        side[view.hand] = at({"1": -2.25, "3": 2.25}[throws[0]], 0).y - mid.y if throws else None
+        tip = left_edge - mm(at(0.8, 2.85).x)
+        words = {t.GetText(): t.GetPosition() for t in sw21.GraphicalItems()
+                 if t.GetClass() == "PCB_TEXT" and t.GetLayer() == view.lower_silk}
+        on_y = at({"1": -2.25, "3": 2.25}[throws[0]], 0).y if throws else mid.y
+        check({"ON", "OFF"} <= set(words) and (words["ON"].y - mid.y) * (on_y - mid.y) > 0
+              and (words["OFF"].y - mid.y) * (on_y - mid.y) < 0, f"{view.hand}手: ON の文字が SWON の端子の側、OFF が反対の側")
+        check(0.5 <= tip <= 1.6, f"{view.hand}手: レバーの先が縁から {tip:.2f} mm 出る")
+    check(side["右"] == side["左"], "SWON の端子は左右とも同じ側（レバーの入の向きが左右で同じ）")
+    u = {p.GetNumber(): p.GetNetname() for p in part["U1"].Pads()}
+    check(u["24"] == "/BATIN", "BATIN → U1.24")
+    check(all(p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH for r in ("RSW1", "U1", "J1") for p in part[r].Pads()),
+          "RSW1・U1・J1 はスルーホール（どちらの面からも挿せる）")
+
+    # ---- 5. マイコン
+    print("== 5. SuperMini の足")
+    want_net = {}
+    for (r, p), (net, fn) in N.items():
+        if r == "U1":
+            want_net.setdefault(fn, set()).add(net)
+    module = [(-7.62, 2.54 * i, n) for i, n in enumerate(SM_LEFT)] + [(7.62, 2.54 * i, n) for i, n in enumerate(SM_RIGHT)]
+    u1 = part["U1"]
+
+    def mismatches(view, parts_up):
+        """実物の足を穴に重ねて、ネットの違う足を返す。部品面を下にすると、上から見て左右が逆になる"""
+        top = min(view.pt(p.GetPosition())[1] for p in u1.Pads())
+        cx = view.pt(u1.GetPosition())[0]
+        out = []
+        for x, y, name in module:
+            x = x if parts_up else -x
+            hit = [p for p in u1.Pads() if math.dist(view.pt(p.GetPosition()), (cx + x, top + y)) < 0.05]
+            nets = want_net.get(name, {None})
+            if len(hit) != 1 or not any(same_net(hit[0].GetNetname(), w) for w in nets):
+                out.append((name, hit[0].GetNetname() if hit else "穴なし"))
+        return out
+    report(mismatches(views[0], True), "右手: 部品面を上にして、24 本とも回路図どおり")
+    report(mismatches(views[1], False), "左手: 部品面を基板側にして、24 本とも回路図どおり")
+    wrong = mismatches(views[1], True)
+    check(len(wrong) > 10, f"（この確かめが効くことの確認）左手で部品面を上にすると {len(wrong)} 本が合わない")
+    out = mm(b.GetBoardEdgesBoundingBox().GetTop() + pcbnew.FromMM(0.05) - min(p.GetPosition().y for p in u1.Pads())) + SM_USB
+    check(0.5 <= out <= 1.0, f"USB の先が基板の縁から {out:.2f} mm 出る（モジュールの基板は {out - SM_USB + SM_PCB:.2f} mm）")
+    board = pcbnew.SHAPE_POLY_SET()
+    b.GetBoardPolygonOutlines(board)
+    cx, y1 = mm(u1.GetPosition().x), min(mm(p.GetPosition().y) for p in u1.Pads())
+
+    def solid(dx, dy):
+        return board.Contains(pcbnew.VECTOR2I(pcbnew.FromMM(cx + dx), pcbnew.FromMM(y1 + dy)))
+
+    def reach(dx, dy, sx, sy):
+        """(dx, dy) から基板に当たるまでの長さ"""
+        n = 0
+        while n < 1000 and not solid(dx + sx * n / 100, dy + sy * n / 100):
+            n += 1
+        return n / 100
+    rows = [SHELL_FRONT + (SHELL_REAR - SHELL_FRONT) * k / 40 for k in range(41)]
+    sides = [min(reach(sx * SHELL_HALF, dy, sx, 0) for dy in rows) for sx in (-1, 1)]
+    rear = min(reach(SHELL_HALF * k / 20, SHELL_REAR, 0, 1) for k in range(-20, 21))
+    check(min(sides) >= 0.5 and rear >= 0.4 and abs(sides[0] - sides[1]) <= 0.02,
+          f"切り欠き: USB の金属（幅 9.0 × 長さ {SHELL_REAR - SHELL_FRONT:.1f} mm）とのすき間 左 {sides[0]:.2f}・右 {sides[1]:.2f}・奥 {rear:.2f} mm、左右対称")
+    ring = min(edge_gap(board, p) for p in u1.Pads() if p.GetNumber() in ("1", "2", "23", "24"))
+    check(ring >= 0.5, f"切り欠きとピン 1・2・23・24 の銅の間 {ring:.2f} mm")
+
+    # ---- 6. そのほか
+    print("== 6. センサ・小物・アンテナ・線")
+    oj = {p.GetNumber(): p for p in old["右"].FindFootprintByReference("J1").Pads()}
+    name = {"3.3V": "VCC", "GND": "GND"}
+    bad = [n for n, p in oj.items() for q in part["J1"].Pads() if q.GetNumber() == n and not (
+        (p.GetPosition() - q.GetPosition()).EuclideanNorm() < 1000 and
+        same_net(q.GetNetname(), None if p.GetNetname().startswith("unc") else name.get(p.GetNetname(), "/" + p.GetNetname())))]
+    report(bad, "J1: 7 ピンとも旧右基板と同じ位置・同じ信号")
+    bad = []
+    for r in ("C1", "C2", "RSW1", "Q1", "R1", "JP1"):
+        for p in part[r].Pads():
+            for k in keys:
+                x, y = local(views[0], k, p.GetPosition(), key_centre(k))
+                if max(abs(x) - 7.5, abs(y) - 7.5) < mm(p.GetBoundingRadius()) * 0.7:
+                    bad.append((r, k.GetReference()))
+    report(sorted(set(bad)), "C1・C2・RSW1・Q1・R1・JP1 はスイッチの本体（15 × 15）の外（どちらの面でも当たらない）")
+    y1 = max(mm(p.GetPosition().y) for p in u1.Pads()) + SM_END
+    x0 = mm(u1.GetPosition().x)
+
+    def zone(x1, x2):
+        return pcbnew.SHAPE_RECT(pcbnew.VECTOR2I(pcbnew.FromMM(x0 + x1), pcbnew.FromMM(y1 - 5.9)),
+                                 pcbnew.FromMM(x2 - x1), pcbnew.FromMM(5.9))
+    fills = [z for z in b.Zones() if not z.GetIsRuleArea()]
+
+    def copper(area):
+        items = [t for t in b.GetTracks() if t.GetEffectiveShape().Collide(area, 0)]
+        return items, [z.GetNetname() for z in fills if z.GetFilledPolysList(z.GetLayer()).Collide(area, 0)]
+    items, poured = copper(zone(-6.2, 6.2))
+    report([t.GetNetname() for t in items] + poured, "アンテナ側の端 5.9 mm、ピンの列の間に銅なし（両面、USB の反対の端 = 商品写真で確認）")
+    items, poured = copper(zone(-10.2, 9.0))
+    escape = {p.GetNetname() for p in u1.Pads() if p.GetNumber() in ("10", "11", "12", "15") and p.GetNetname()}
+    report(sorted({t.GetNetname() for t in items} - escape) + poured,
+           "同じ高さで左は基板の縁まで・右はモジュールの縁まで、10〜15 番ピンの引き出し以外の銅なし（両面）")
+    inner = zone(-6.2, 6.2)
+    near = {}
+    for t in b.GetTracks():
+        d = mm(t.GetEffectiveShape().GetClearance(inner))
+        near[t.GetNetname()] = min(d, near.get(t.GetNetname(), 99))
+    print("      その範囲の縁から線まで（近い順、上の辺の外も含む）: " +
+          "、".join(f"{n} {d:.1f}" for n, d in sorted(near.items(), key=lambda v: v[1])[:7]) + " mm")
+    items, _ = copper(zone(-10.2, 11.0))
+    left = {}
+    for t in items:
+        key = (t.GetNetname(), "ビア" if t.GetClass() == "PCB_VIA" else b.GetLayerName(t.GetLayer()))
+        x = [mm(t.GetStart().x) - x0, mm(t.GetEnd().x) - x0]
+        n, a, c = left.get(key, (0, 99, -99))
+        left[key] = (n + mm(t.GetLength()) if key[1] != "ビア" else n, min(a, *x), max(c, *x))
+    print("      残る銅（右はモジュールの外 2 mm まで、U1 の中心からの x）: " + ("、".join(f"{n} {l} {v:.1f} mm x {a:+.1f}〜{c:+.1f}" for (n, l), (v, a, c) in sorted(left.items())) or "なし"))
+    far = min((abs(mm(t.GetPosition().x) - x0) for t in b.GetTracks() if t.GetNetname() == "/BATIN"
+               and t.GetEffectiveShape().Collide(zone(-30, 30), 0)), default=None)
+    print("      BATIN: " + ("この高さを通らない" if far is None else f"この高さでは U1 の中心から {far:.1f} mm"))
+    tracks = [t for t in b.GetTracks() if t.GetClass() == "PCB_TRACK"]
+    thin = min((mm(t.GetWidth()) for t in tracks), default=0)
+    check(tracks and thin >= 0.1999, f"配線の一番細い所 {thin:.3f} mm ≥ 0.2 mm（{len(tracks)} 本）")
+    slots = [(f.GetReference(), p.GetNumber()) for f in b.GetFootprints() for p in f.Pads()
+             if p.HasHole() and p.GetDrillSize().x != p.GetDrillSize().y]
+    report(slots, "長穴なし（めっきあり・なしとも。JLCPCB の下限はめっきあり 0.5 mm）")
+    small = [(t.GetText(), round(mm(t.GetTextSize().y), 2)) for f in b.GetFootprints()
+             for t in list(f.GraphicalItems()) + [f.Reference(), f.Value()] if t.GetClass() in ("PCB_TEXT", "PCB_FIELD") and t.IsVisible()
+             and t.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS) and (t.GetTextSize().y < 999999 or t.GetTextThickness() < 149999)]
+    report(sorted(set(small)), "シルクの文字は全部 高さ 1.0 mm・線 0.15 mm 以上")
+    collisions(b, part, keys, socket)
+    option(b, part, lever, N)
+    print("== " + ("全部 OK" if ok_all else "NG あり"))
+    sys.exit(0 if ok_all else 1)
+
+
+if __name__ == "__main__":
+    main()
