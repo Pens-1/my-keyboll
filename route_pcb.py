@@ -7,8 +7,8 @@ Used by gen_pcb_roba.py; the placement is final before anything here runs.
   stitching vias -> DRC with schematic parity; again with another net order until all passes
 
 All constraints are rules, no track is placed by hand: the areas around the case holes and
-the antenna are rule areas on the board, the outline with the USB notch becomes a wall in
-the DSN, and the widths are net classes (setup_design_rules, export_dsn, RULES).
+the antenna and under the module (no vias) are rule areas on the board, the outline becomes a
+wall in the DSN, and the widths are net classes (setup_design_rules, export_dsn, RULES).
 
 The passing tracks are saved in roba_supermini.tracks.csv with a fingerprint of the DSN.
 While placement, nets and rules stay the same they are used again, so that a build gives
@@ -61,7 +61,10 @@ HOLE_CLEARANCE = 0.25
 # without that. Routing signals this wide keeps the necks at MIN_WIDTH or more.
 ROUTING_WIDTH = max(SIGNAL_WIDTH, MIN_WIDTH / 0.75 + 0.002)
 POWER_ROUTING_WIDTH = max(POWER_WIDTH, POWER_MIN_WIDTH / 0.75 + 0.002)
-TRIES = 6                     # net orders
+# Net orders (seeds of the shuffle in export_dsn), one after the other until one passes. Of 0 to 11
+# number 2 gave the shortest battery tracks and the shortest routing, with all but 2 mm2 of the
+# pour in one piece (a track joins that rest).
+ORDERS = (2, 0, 1, 3, 4, 5)
 POWER_NETS = ["VCC", "/BATIN", "/BATT", "/SWON"]
 LIVE_NETS = POWER_NETS + ["/GATE"]       # never near a case hole, see place_holes()
 GND = "GND"                   # carried by the pour ...
@@ -169,7 +172,7 @@ def export_dsn(outline, path, shuffle=0):
     for d in [d for d in board.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]:
         board.Delete(d)
     # The exporter turns a "no pour" area into a keepout for tracks
-    for z in [z for z in board.Zones() if z.GetIsRuleArea() and not z.GetDoNotAllowTracks()]:
+    for z in [z for z in board.Zones() if z.GetIsRuleArea() and not z.GetDoNotAllowVias()]:
         board.Delete(z)
     xs, ys = [p[0] for p in outline], [p[1] for p in outline]
     x0, y0, x1, y1 = min(xs) - 3, min(ys) - 3, max(xs) + 3, max(ys) + 3
@@ -304,11 +307,11 @@ def repair(board, rounds=12):
 
 def route(outline):
     """Freerouting with one net order after the other until everything passes: nothing open,
-    no track under its minimum, the GND pour in one piece, DRC clean. TRIES times, one at a
+    no track under its minimum, the GND pour in one piece, DRC clean. All of ORDERS, one at a
     time. Saves the board and its tracks; stops the program when no order passes.
     """
     mark = fingerprint(outline)
-    for k in range(TRIES):
+    for k in ORDERS:
         start = time.time()
         with tempfile.TemporaryDirectory() as tmp:
             dsn, ses = os.path.join(tmp, "in.dsn"), os.path.join(tmp, "out.ses")
@@ -341,7 +344,7 @@ def route(outline):
             with open(TRACKS_FILE, "w") as f:
                 f.writelines([f"# {mark}\n", *tracks])
             return board
-    raise SystemExit(f"none of the {TRIES} net orders passed")
+    raise SystemExit(f"none of the {len(ORDERS)} net orders passed")
 
 
 # ── Saved routing ──
@@ -594,15 +597,24 @@ def pour_ground(board, outline):
         fill(board)
         if not added:
             break
-    # vias that do not land on the pour on both layers join nothing
-    pieces, group = pour_pieces(board)
-    useless = [v for v in vias
-               if {l for l, poly in pieces if poly.Contains(v.GetPosition())} != set(COPPER)]
-    for v in useless:
-        board.Delete(v)
-    for z in board.Zones():
-        if not z.GetIsRuleArea():
-            z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+
+    def on_pour(via):
+        """Does it land on the pour on both layers? If not, it joins nothing."""
+        return {layer for layer, poly in pieces if poly.Contains(via.GetPosition())} == set(COPPER)
+    useless = 0
+    for last in (False, True):               # without the islands some more vias are left alone
+        if last:
+            for z in board.Zones():
+                if not z.GetIsRuleArea():
+                    z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+            fill(board)
+        pieces, group = pour_pieces(board)
+        kept = [on_pour(v) for v in vias]
+        for v, keep in zip(vias, kept):
+            if not keep:
+                board.Delete(v)
+        vias = [v for v, keep in zip(vias, kept) if keep]
+        useless += kept.count(False)
     fill(board)
     bridged = 0
     for _ in range(3):
@@ -613,7 +625,7 @@ def pour_ground(board, outline):
         fill(board)
     pieces, group = pour_pieces(board)
     print(f"  GND pour: {stitched} stitching vias + {healed} for isolated pieces + {bridged} tracks - "
-          f"{len(useless)} without effect; {len(pieces)} areas in {len(set(group))} group(s)",
+          f"{useless} without effect; {len(pieces)} areas in {len(set(group))} group(s)",
           flush=True)
     if len(set(group)) > 1:
         main = Counter(group).most_common(1)[0][0]

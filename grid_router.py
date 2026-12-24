@@ -15,8 +15,8 @@ import numpy as np
 import pcbnew
 from scipy.ndimage import binary_erosion
 
-PITCH = 0.127                 # mm per cell: 1/20 of the pin pitch, and the grid starts on a pin of
-                              # U1. So the middle between two pins, the only way through for a
+PITCH = 0.127                 # mm per cell: 1/20 of the pin pitch, and the grid starts on a pad of
+                              # U1. So the middle between two pads, the only way through for a
                               # 0.4 mm track, is always a cell.
 SPARE = 0.005                 # mm added to every clearance, for rounding
 VIA_COST, BEND_COST = 40, 1   # in cells
@@ -121,10 +121,12 @@ class Window:
         for ring in self.edge:
             for a, b in zip(ring, ring[1:] + ring[:1]):
                 self.near(both, a, b, rules.EDGE_CLEARANCE + extra)
+        masks = [both, both.copy()]
         for zone in self.board.Zones():
             if zone.GetIsRuleArea() and zone.GetDoNotAllowTracks():
-                self.near_polygon(both, chain(zone.Outline().Outline(0)), extra)
-        masks = [both, both.copy()]
+                for layer, mask in zip(LAYERS, masks):
+                    if zone.IsOnLayer(layer):
+                        self.near_polygon(mask, chain(zone.Outline().Outline(0)), extra)
         for pad in self.board.GetPads():
             if pad.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH:
                 for mask in masks:
@@ -153,6 +155,9 @@ class Window:
         the net's own pads or on its vias."""
         radius = self.rules.VIA_DIAMETER / 2
         mask = self.blocked(net, radius + spare, tracks).any(0)
+        for zone in self.board.Zones():
+            if zone.GetIsRuleArea() and zone.GetDoNotAllowVias():
+                self.near_polygon(mask, chain(zone.Outline().Outline(0)), radius + SPARE)
         for pad in self.board.GetPads():
             if pad.GetNetname() == net:
                 layer = F if pad.IsOnLayer(F) else B

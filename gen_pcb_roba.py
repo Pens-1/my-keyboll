@@ -18,7 +18,8 @@ Right hand: F side up. Left hand: the same PCB flipped, B side up. "Upper" is th
 side with the key switches, "lower" the side with the sockets.
   SW1-20  sockets on the lower side: holes and pads for both orientations
   D1-20   on the lower side: pads on both sides, joined by vias
-  U1      on the upper side; on the left with its parts facing the PCB
+  U1      on the upper side, parts up on both hands, soldered flat on the PCB without headers:
+          its own set of SMD pads on each side, the one on B mirrored in x
   J2      on the lower side: pads on both sides, + and - swapped in x
   SW21    on the lower side: pads on both sides, lever over the same board edge
   RSW1    through-hole, can be fitted from either side
@@ -26,14 +27,14 @@ side with the key switches, "lower" the side with the sockets.
   Q1, R1, JP1  always on B: option for the battery current, see gen_schematic_roba.py
   J1      right half only
   H1-H6   2.2 mm case holes for M2 screws, not plated
-  notes   one line of silkscreen on each face: which hand it is for, and that its sockets and
+  notes   one text on the silkscreen of each face: which hand it is for, and that its sockets and
           diodes are on the other face (add_notes)
 
 Fixed parts : SW1-20 (old key centres), D1-20, SW21, J1 (old position), H1-H6 (old
-              positions, moved as little as the pads allow), U1 (as low as the keycap
-              below it allows, HEADER_TO_CAP from the header's plastic; the outline goes beyond its USB end, see SM_EDGE), Q1, R1, JP1
-              (between SW17 and the thumb keys, clear of the switch bodies)
-Free parts  : J2, C1, C2, RSW1 (kept at KEEP while nothing is in the way)
+              positions, moved as little as the pads allow), U1 (MODULE_TO_CAP above the keycap
+              below it; the PCB's top edge is in line with the module's USB end), RSW1, Q1, R1,
+              JP1 (between SW17 and the thumb keys, clear of the switch bodies)
+Free parts  : J2, C1, C2 (kept at KEEP while nothing is in the way)
 Run check_reversible.py afterwards for an independent check of both hands.
 """
 import math
@@ -64,45 +65,34 @@ N_ROWS, N_COLS = 4, 5
 
 # ── SuperMini mechanics (mm) ──
 # 33 x 18 mm module with 13 holes per side. Pins 1 and 24 are the second ones from the USB
-# end, 25 (B-) and 26 (B+) the first ones: the supplied 13-pin headers fill all of them.
+# end, 25 (B-) and 26 (B+) the first ones.
 SM_PIN_PITCH = 2.54
-SM_END_PAD = 1.5              # pads 25 and 26, smaller to stay EDGE_CLEARANCE from the edge
 SM_ROW_SPACING = 15.24
 SM_WIDTH = 18.0               # 17.8 mm module, rounded up
 # From the maker's board file, as the KiCad footprint
 # https://github.com/Silico-Biomancer/supermini-nrf52840-kicad: distances from the
 # centre of pin 1 to the module's edge and to the end of the USB shell, and from pin 12
-# to the other edge.
+# to the other edge; from the centres of a column of holes to the module's long edge.
 SM_PIN1_TO_PCB = 4.03
 SM_PIN1_TO_USB = 4.55
 SM_PIN12_TO_PCB = 1.05
+SM_ROW_TO_PCB = 1.28
 SM_PIN1_Y = -SM_PIN_PITCH * 11 / 2.0
-SM_TOP = SM_PIN1_Y - SM_PIN1_TO_PCB
+SM_TOP = SM_PIN1_Y - SM_PIN1_TO_PCB          # also the PCB's top edge
 SM_BOTTOM = -SM_PIN1_Y + SM_PIN12_TO_PCB
-# The plastic of a pin header reaches 1.27 mm (half a pitch) beyond the centre of its last pin,
-# further than the module's board (SM_PIN12_TO_PCB), and the header sits on the lower side of
-# the module. The keycap below U1 must stay HEADER_TO_CAP from that plastic.
-HEADER_REACH = 1.27
-HEADER_TO_CAP = 0.8
-# Notch under the USB shell: on the left half the module lies face down, and its shell
-# (3.2 mm high) is taller than the header spacers (2.5 mm). The shell is 9.0 mm wide and
-# up to 7.35 mm long, its solder legs reach 6.18 mm from the centre line, and its rear
-# end is at most 2.85 mm behind pin 1. 0.5 mm are added at the rear; at the sides the
-# notch goes as far as the pads of pins 1 and 24 allow (0.5 mm to their copper).
-NOTCH_HALF = 6.2
-NOTCH_END = SM_PIN1_Y + 2.85 + 0.5
-# The arms beside the notch reach under the row of holes that a header moved towards the USB
-# end would need: its last pins (0.64 mm square) meet the board, and it cannot go in. 0.4 mm
-# of board on all sides of such a pin: 0.2 mm outline tolerance, 0.15 mm play, and a rest.
-SM_EDGE = SM_PIN1_Y - 2 * SM_PIN_PITCH - 0.32 - 0.4         # tips of the arms = our board edge
-# They end beyond the USB shell, so the cable's plug passes between them: its overmold is at
-# most 12.35 mm wide (USB Type-C Specification R2.0, figure 3-3) and stops at the shell's end
-# or before it. The notch is wider from 0.6 mm behind that end on, by a 45 degree step.
-PLUG_HALF = 6.8
-PLUG_END = SM_PIN1_Y - SM_PIN1_TO_USB + 0.586
-TIP_R = 0.5                   # inner corners of the tips: larger ones would reach the pins
-# No copper under the pins that press on the tips
-TIP_KEEPOUT = SM_PIN1_Y - 1.5 * SM_PIN_PITCH + 0.01
+MODULE_TO_CAP = 1.02          # from the module's end to the keycap of SW16 below it
+# SMD pads under the holes of the module (1.0 mm, ring about 1.6 mm): solder flows through the
+# hole onto the pad, and the pad sticks out beside the module for the iron. PAD_WIDTH leaves
+# room for one 0.4 mm track between two pads.
+PAD_WIDTH = 1.7
+PAD_INSIDE = 1.0              # from the hole's centre towards the middle of the module
+PAD_OUTSIDE = 0.8             # beyond the module's long edge
+# In the column on the right (seen from F) the pads of rows 2 to 6, counted without the B pads,
+# stop earlier, with their outer corners cut: RSW1 pin 1 is beside rows 2 and 3, pad 1 of SW1
+# (on F) beside rows 5 and 6, C1 (on B) beside row 4.
+PAD_OUTSIDE_SHORT = 0.5
+SHORT_ROWS = (2, 3, 4, 5, 6)
+PAD_CHAMFER = 0.45
 
 # The chip antenna sits at the end away from the USB socket (product photo). That end is
 # the same for both hands, because the module is only turned over sideways.
@@ -111,41 +101,30 @@ KEYCAP = 18.0                 # keycap footprint; tall parts stay outside
 SWITCH_BODY = 15.0            # Choc V2 housing with its rim; 13.9 mm at the PCB
 
 # ── Outline: straight edges between corners, clockwise from the top left ──
-# Names stand for coordinates that depend on U1, see outline_corners(). A corner is
-# (x, y) or (x, y, radius): the arc that rounds it, OUTLINE_R if there is no third value.
-# Nearly straight corners (see rounded_outline) stay sharp. Edges are straight lines; the
-# top slopes from the USB arms up and over the keys, and the lower corners are cut by 45
-# degree lines of about 4 mm instead of right angles.
-OUTLINE_R = 1.0
-NOTCH_R = 2.0                    # the two inner corners at the back of the USB notch
-CHAMFER_R = 2.0                  # radius of the corners of the long slanted and cut edges
+# y = None is the top edge, in line with the module's USB end: the shell and the cable's plug
+# stay beyond the PCB. Edges are straight lines; the top runs level over U1 and RSW1 and then
+# slopes down over the keys, and the lower corners are cut by 45 degree lines of about 4 mm
+# instead of right angles. Nearly straight corners (see rounded_outline) stay sharp.
+CORNER_R = 2.0
 # The slide switch SW21 sits at this x (its lever sticks out of the board's edge by a set
 # amount), so the edge stays at this x beside it, between the corners JOIN_Y and (SW21_EDGE_X, 129.3).
 SW21_EDGE_X = 99.871
 MCU_POCKET = (SW21_EDGE_X, 120.317)   # U1 is centred in this x range
-# The left arm of the notch would be a 4 mm wide finger. Its outer edge instead runs from
-# ARM_OUTER_X at the tips straight down to SW21_EDGE_X at JOIN_Y: one slanted line. The
-# pins that press on the tip (0.64 mm squares at the first and last holes, 0.4 mm of board
-# round them) are 2.5 mm inside this edge.
-ARM_OUTER_X = 96.4
+# From the top left corner the edge runs straight down to SW21_EDGE_X at JOIN_Y: one slanted line.
+TOP_LEFT_X = 96.5
 JOIN_Y = 108.0
 OUTLINE = [
-    (ARM_OUTER_X, None, CHAMFER_R), ("plug left", None, TIP_R), ("plug left", "plug"), ("notch left", "step"),
-    ("notch left", "notch", NOTCH_R), ("notch right", "notch", NOTCH_R),
-    ("notch right", "step"), ("plug right", "plug"), ("plug right", None, TIP_R),
-    # the right arm is joined to the board beside it
-    (131.0, None, CHAMFER_R), (179.5, 55.0, CHAMFER_R), (209.5, 64.2, CHAMFER_R), (215.65, 70.4, CHAMFER_R),
-    (215.65, 138.4, CHAMFER_R), (211.7, 142.363, CHAMFER_R), (191.0, 142.363, CHAMFER_R),
-    (187.128, 138.4, CHAMFER_R),
+    (TOP_LEFT_X, None), (143.52, None), (179.5, 55.0), (209.5, 64.2), (215.65, 70.4),
+    (215.65, 138.4), (211.7, 142.363), (191.0, 142.363), (187.128, 138.4),
     # right half: the sensor's notch (the trackball's cup is in it). Its back stays at y=115.113,
     # the old board's depth: the ball's position is known to about 1 mm only, and at the back
     # 117.613 the ball would have 0.5 mm to spare in the worst case.
-    (187.128, 119.1, CHAMFER_R), (183.1, 115.113, CHAMFER_R), (135.7, 115.113, CHAMFER_R),
-    (131.754, 119.1, CHAMFER_R),
+    (187.128, 119.1), (183.1, 115.113), (135.7, 115.113),
+    (131.754, 119.1),
     # thumb cluster
-    (134.3, 136.9, CHAMFER_R), (131.9, 140.8, CHAMFER_R), (114.0, 144.0, CHAMFER_R),
-    (98.6, 149.6, CHAMFER_R), (93.4, 147.2, CHAMFER_R), (88.9, 134.8, CHAMFER_R),
-    (91.0, 132.6, CHAMFER_R), (SW21_EDGE_X, 129.3, CHAMFER_R), (SW21_EDGE_X, JOIN_Y, CHAMFER_R),
+    (134.3, 136.9), (131.9, 140.8), (114.0, 144.0),
+    (98.6, 149.6), (93.4, 147.2), (88.9, 134.8),
+    (91.0, 132.6), (SW21_EDGE_X, 129.3), (SW21_EDGE_X, JOIN_Y),
 ]
 
 
@@ -306,45 +285,53 @@ def diode_footprint():
 
 
 def supermini_footprint():
-    """SuperMini nRF52840: 2 x 13 pins, 2.54 mm pitch, 15.24 mm rows.
+    """SuperMini nRF52840, parts up, flat on the PCB: 2 x 13 holes, 2.54 mm pitch, 15.24 mm rows.
 
-    DIP numbering seen from F, USB up: 1-12 run down the left column, 13 is bottom
-    right and 24 is top right, with 25 above 1 and 26 above 24 (USB end). That is a module on F with its parts up, and also a
-    module on B with its parts facing the PCB.
+    Each side has its own 26 pads for a module on that side. Seen from there with the USB end
+    up, 1-12 run down the left column, 13 is bottom right and 24 top right, with 25 above 1 and
+    26 above 24 (USB end). So a number is on the left on F and on the right on B, both seen
+    from F. No solder paste: soldered by hand, through the module's holes.
     """
-    fp = new_footprint("SuperMini_nRF52840_reversible")
-    for n in range(1, 25):
-        left = n <= 12
-        row = n - 1 if left else 24 - n
-        add_pth(fp, str(n), (-1 if left else 1) * SM_ROW_SPACING / 2,
-                SM_PIN1_Y + row * SM_PIN_PITCH, 1.7, 1.0,
-                pcbnew.PAD_SHAPE_RECT if n == 1 else pcbnew.PAD_SHAPE_CIRCLE)
-    for number, s in (("25", -1), ("26", 1)):
-        add_pth(fp, number, s * SM_ROW_SPACING / 2, SM_PIN1_Y - SM_PIN_PITCH, SM_END_PAD, 1.0)
+    fp = new_footprint("SuperMini_nRF52840_SMD_reversible", smd=True)
+    column = SM_ROW_SPACING / 2
+    left = ["25", *map(str, range(1, 13))]
+    right = ["26", *map(str, range(24, 12, -1))]
+    for s, layers in ((1, FRONT), (-1, BACK)):
+        for numbers, side in ((left, -s), (right, s)):        # side: seen from F
+            for row, number in enumerate(numbers):
+                short = side > 0 and row in SHORT_ROWS
+                outside = SM_ROW_TO_PCB + (PAD_OUTSIDE_SHORT if short else PAD_OUTSIDE)
+                add_smd(fp, number, side * (column + (outside - PAD_INSIDE) / 2), SM_PIN1_Y + (row - 1) * SM_PIN_PITCH,
+                        PAD_INSIDE + outside, PAD_WIDTH, (layers[0], layers[2]),
+                        (PAD_CHAMFER, CHAMFER_TOP_RIGHT | CHAMFER_BOTTOM_RIGHT) if short else None)
     w = SM_WIDTH / 2
-    for fab, silk in ((pcbnew.F_Fab, pcbnew.F_SilkS), (pcbnew.B_Fab, pcbnew.B_SilkS)):
+    gap = SM_PIN_PITCH / 2                                    # the outline shows between the pads
+    dash = (SM_PIN_PITCH - PAD_WIDTH) / 2 - 0.2
+    for s, fab, silk in ((1, pcbnew.F_Fab, pcbnew.F_SilkS), (-1, pcbnew.B_Fab, pcbnew.B_SilkS)):
         add_rect(fp, fab, -w, SM_TOP, w, SM_BOTTOM, 0.1)
         add_rect(fp, fab, -4.5, SM_PIN1_Y - SM_PIN1_TO_USB, 4.5, SM_TOP + 6.0, 0.1)  # USB-C
         for x in (-w, w):
-            add_line(fp, silk, x, SM_PIN1_Y - SM_PIN_PITCH, x, SM_BOTTOM)
+            for row in range(12):
+                y = SM_PIN1_Y + (row - 1) * SM_PIN_PITCH + gap
+                add_line(fp, silk, x, y - dash, x, y + dash)
         add_line(fp, silk, -w, SM_BOTTOM, w, SM_BOTTOM)
-        for x in (-4.2, 4.2):                             # arrows to the USB end
+        for x in (-4.2, 4.2):                                 # arrows to the USB end
             for side in (-0.8, 0.8):
-                add_line(fp, silk, x, NOTCH_END + 0.55, x + side, NOTCH_END + 1.55)
-            add_line(fp, silk, x - 0.8, NOTCH_END + 1.55, x + 0.8, NOTCH_END + 1.55)
+                add_line(fp, silk, x, SM_TOP + 1.6, x + side, SM_TOP + 2.6)
+            add_line(fp, silk, x - 0.8, SM_TOP + 2.6, x + 0.8, SM_TOP + 2.6)
+        # Pin 1: a triangle beside the module that points at the pad, and a "1" at its inner end
+        tip = -s * (column + SM_ROW_TO_PCB + PAD_OUTSIDE + 0.35)
+        for a, b in (((tip, 0), (tip - s * 0.8, 0.5)), ((tip, 0), (tip - s * 0.8, -0.5)),
+                     ((tip - s * 0.8, 0.5), (tip - s * 0.8, -0.5))):
+            add_line(fp, silk, a[0], SM_PIN1_Y + a[1], b[0], SM_PIN1_Y + b[1])
+        add_text(fp, "1", -s * 5.7, SM_PIN1_Y, (silk,))
+        # To be read before the module covers it
+        for k, line in enumerate(("RIGHT HAND" if s > 0 else "LEFT HAND", "PARTS UP", "SOLDER FLAT", "ON THE PCB",
+                                  "NO HEADERS")):
+            add_text(fp, line, 0, SM_TOP + 5.0 + 1.7 * k, (silk,))
+    add_text(fp, "USB END", 0, SM_TOP + 2.15)
     add_text(fp, "ANTENNA", 0, SM_BOTTOM - 1.5)
-    add_text(fp, "USB END", 0, NOTCH_END + 1.1)
-    # The last two lines lie under the battery cable's plug: read them before that
-    add_text(fp, "13-PIN HEADER", 0, NOTCH_END + 5.9)
-    add_text(fp, "IN ALL HOLES", 0, NOTCH_END + 7.5)
-    for layer, hand, how in ((pcbnew.F_SilkS, "RIGHT HAND", "PARTS UP"),
-                             (pcbnew.B_SilkS, "LEFT HAND", "PARTS DOWN")):
-        add_text(fp, hand, 0, NOTCH_END + 2.7, (layer,))
-        add_text(fp, how, 0, NOTCH_END + 4.3, (layer,))
     return fp
-
-
-SM_TEXT_END = NOTCH_END + 3.4    # J2 and its cable stay below this
 
 
 def battery_footprint():
@@ -456,10 +443,13 @@ def jumper_footprint():
 
 
 def reset_footprint():
-    """2-pin through-hole tactile switch, 6 x 3.5 mm body, 6.5 mm pin pitch."""
+    """2-pin through-hole tactile switch, 6 x 3.5 mm body, 6.5 mm pin pitch.
+
+    Rings of 0.3 mm instead of KiCad's 0.475: pads of U1 are beside pin 1.
+    """
     fp = new_footprint("SW_PUSH_6x3.5mm_reversible")
     for number, x in (("1", -3.25), ("2", 3.25)):
-        add_pth(fp, number, x, 0, 2.25, 1.3)
+        add_pth(fp, number, x, 0, 1.9, 1.3)
     for fab, silk in ((pcbnew.F_Fab, pcbnew.F_SilkS), (pcbnew.B_Fab, pcbnew.B_SilkS)):
         add_rect(fp, fab, -3, -1.75, 3, 1.75, 0.1)
         for y in (-1.75, 1.75):
@@ -482,7 +472,7 @@ def old_footprint(name):
 FOOTPRINTS = {fp_name: factory for fp_name, factory in (
     ("SW_Choc_reversible", switch_footprint),
     ("D_SOD-123_reversible", diode_footprint),
-    ("SuperMini_nRF52840_reversible", supermini_footprint),
+    ("SuperMini_nRF52840_SMD_reversible", supermini_footprint),
     ("JST_S2B-PH-SM4-TB_reversible", battery_footprint),
     ("C_0603_back", capacitor_footprint),
     ("R_0603_back", resistor_footprint),
@@ -532,27 +522,23 @@ def read_old_board():
 
 
 # ── Outline ──
-def outline_corners(ux, uy):
-    """OUTLINE with U1's centre (ux, uy) filled in."""
-    named = {None: round(uy + SM_EDGE, 3), "notch": round(uy + NOTCH_END, 3),
-             "plug": round(uy + PLUG_END, 3), "step": round(uy + PLUG_END + PLUG_HALF - NOTCH_HALF, 3),
-             "notch left": ux - NOTCH_HALF, "notch right": ux + NOTCH_HALF,
-             "plug left": ux - PLUG_HALF, "plug right": ux + PLUG_HALF}
-    return [(named.get(x, x), named.get(y, y), *radius) for x, y, *radius in OUTLINE]
+def outline_corners(uy):
+    """OUTLINE with the height of U1's centre filled in."""
+    return [(x, round(uy + SM_TOP, 3) if y is None else y) for x, y in OUTLINE]
 
 
 def rounded_outline(pts):
     """The corners as edges: lines [start, end] and corner arcs [start, mid, end]."""
     n = len(pts)
     corners = []
-    for i, (*p, radius) in enumerate([(*p, OUTLINE_R)[:3] for p in pts]):
-        a, b = pts[i - 1][:2], pts[(i + 1) % n][:2]
+    for i, p in enumerate(pts):
+        a, b = pts[i - 1], pts[(i + 1) % n]
         u = [((q[0] - p[0]) / math.dist(q, p), (q[1] - p[1]) / math.dist(q, p)) for q in (a, b)]
         half = math.acos(u[0][0] * u[1][0] + u[0][1] * u[1][1]) / 2
         if half > math.radians(85):              # nearly straight: no arc
             corners.append([p])
             continue
-        r = min(radius, 0.45 * math.tan(half) * min(math.dist(p, a), math.dist(p, b)))
+        r = min(CORNER_R, 0.45 * math.tan(half) * min(math.dist(p, a), math.dist(p, b)))
         cut = r / math.tan(half)
         bisector = (u[0][0] + u[1][0], u[0][1] + u[1][1])
         k = (r / math.sin(half) - r) / math.hypot(*bisector)
@@ -590,49 +576,42 @@ def outline_polygon(edges):
 def add_antenna_keepout(board, x, y):
     """No copper at the module's antenna end (x, y = module centre).
 
-    Tracks are kept out between the pin rows, on the whole side of pins 13 and 14 (not
-    used) and 2.5 mm beyond it, from pin 15 down: starting higher, the tracks fence off
-    the GND of the module (4 of 4 net orders). On the other side a bar between pins 10 and 11 stops
-    everything that would run down the board edge; only pins 11 and 12 leave from there.
-    The pour stays out of the full width.
+    Under the antenna, between the pin columns, and 1 mm beyond the module's end: no tracks and
+    no pour on either layer. Beside it the pads of pins 11 and 12 are on the left on F and on
+    the right on B. There a bar between pins 10 and 11 stops everything that would run down
+    beside the module, so that only these two leave from there; the other column of the same
+    layer (pins 13 and 14, not used) is closed. The pour stays out of the full width.
     """
     top, end = SM_BOTTOM - SM_ANTENNA, SM_BOTTOM + 1.0
-    row, pad = SM_ROW_SPACING / 2, 1.7 / 2
-    inner = row - pad - 0.45
-    edge = min(-SM_WIDTH / 2 - 1.5, ARM_OUTER_X - x - 0.5)      # on this side, to the board's edge
-    pin_10 = SM_PIN1_Y + 9 * SM_PIN_PITCH                # pin 15 is at the same height
-    below = pin_10 + pad + 0.2
-    for tracks, area in ((True, rect(-inner, top, inner, end)),
-                         (True, rect(row - pad - 0.45, below, 9.4, end)),
-                         (True, rect(9.4, below, 11.5, SM_BOTTOM - 0.3)),
-                         (True, rect(edge, below, -inner, below + 0.44)),
-                         (False, rect(edge, top, 11.5, end))):
-        z = pcbnew.ZONE(board)
-        z.SetIsRuleArea(True)
-        z.SetZoneName("antenna")
-        z.SetDoNotAllowTracks(tracks)
-        z.SetDoNotAllowVias(tracks)
-        z.SetDoNotAllowCopperPour(True)
-        z.SetDoNotAllowPads(False)
-        z.SetDoNotAllowFootprints(False)
-        z.SetLayerSet(pcbnew.LSET.AllCuMask(2))
-        z.Outline().NewOutline()
-        for px, py in area:
-            z.Outline().Append(vec(x + px, y + py))
-        board.Add(z)
+    inner = SM_ROW_SPACING / 2 - PAD_WIDTH / 2 - 0.45
+    left = TOP_LEFT_X - x - 0.5                          # to the board's edge
+    below = SM_PIN1_Y + 9 * SM_PIN_PITCH + PAD_WIDTH / 2 + 0.2       # pins 10 and 15
+    bar = below + 0.44
+    F, B = route_pcb.COPPER
+    for layers, no_tracks, area in (((F, B), True, rect(-inner, top, inner, end)),
+                                    ((F, B), False, rect(left, top, 11.5, end)),
+                                    ((F,), True, rect(left, below, -inner, bar)),
+                                    ((F,), True, rect(inner, below, 9.4, end)),
+                                    ((F,), True, rect(9.4, below, 11.5, SM_BOTTOM - 0.3)),
+                                    ((B,), True, rect(inner, below, 11.5, bar)),
+                                    ((B,), True, rect(left, below, -inner, end))):
+        add_keepout(board, "antenna", place(area, x, y, 0), no_tracks, layers=layers)
 
 
-def add_keepout(board, name, area):
-    """No tracks, vias or pour in the area, either side."""
+def add_keepout(board, name, area, no_tracks=True, no_pour=True, layers=route_pcb.COPPER):
+    """Rule area. Without tracks, vias and pour; or without pour alone, or without vias alone."""
     z = pcbnew.ZONE(board)
     z.SetIsRuleArea(True)
     z.SetZoneName(name)
-    z.SetDoNotAllowTracks(True)
-    z.SetDoNotAllowVias(True)
-    z.SetDoNotAllowCopperPour(True)
+    z.SetDoNotAllowTracks(no_tracks)
+    z.SetDoNotAllowVias(no_tracks or not no_pour)
+    z.SetDoNotAllowCopperPour(no_pour)
     z.SetDoNotAllowPads(False)
     z.SetDoNotAllowFootprints(False)
-    z.SetLayerSet(pcbnew.LSET.AllCuMask(2))
+    lset = pcbnew.LSET()
+    for layer in layers:
+        lset.AddLayer(layer)
+    z.SetLayerSet(lset)
     z.Outline().NewOutline()
     for p in area:
         z.Outline().Append(vec(*p))
@@ -885,7 +864,7 @@ DIODE_Y = 5.45                # diode below the key centre, opposite the socket
 POWER_SWITCH = rect(-4.25, -2.7, 4.25, 2.9)
 CAP_MAX_DIST = 5.0            # mm from capacitor VCC pad to the VCC pin it serves
 CAP_SERVES = {"C1": ("U1", "21"), "C2": ("J1", "4")}
-JST_CABLE = 4.0               # mm kept free in front of the battery socket
+RESET = ((123.83, 57.80, 0), rect(-4.4, -3.3, 4.4, 2.0))      # RSW1: position, occupied area
 # Case holes: 2.2 mm, not plated, for M2 screws. Their seats (copper-free areas, keepouts) are
 # the size they had for the M4 holes of the earlier board, and the holes did not move.
 MOUNT_FOOTPRINT = "MountingHole_2.2mm_M2"   # KiCad standard footprint
@@ -898,14 +877,12 @@ QUARTERS = (0, 90, 180, 270)
 
 # Occupied area of the free parts, relative to the part
 BODIES = {
-    "J2": rect(-4.5, -8.0 - JST_CABLE, 4.5, 2.4),
-    "RSW1": rect(-4.4, -3.3, 4.4, 2.0),      # before C1, which fits in more places
+    "J2": rect(-4.5, -7.6, 4.5, 2.4),        # its cable leaves over the board's edge
     "C1": rect(-1.4, -0.8, 2.4, 0.8),
     "C2": rect(-1.4, -0.8, 2.4, 0.8),
 }
-# Where they went on the first board. Only a part that touches something is moved.
-KEEP = {"J2": (108.13, 73.95, 0), "RSW1": (123.83, 57.80, 0), "C1": (120.23, 62.61, 90),
-        "C2": (191.58, 130.51, 90)}
+# Where they are. Only a part that touches something is moved. J2 opens towards the top edge.
+KEEP = {"J2": (133.1, 58.12, 0), "C1": (120.65, 62.6, 90), "C2": (191.58, 130.51, 90)}
 # Optional parts on B: position, and occupied area relative to the part. Outside the
 # switch bodies, so that an iron reaches them on both hands.
 OPTION = {"Q1": ((116.0, 122.9, 90), rect(-2.45, -1.45, 2.45, 1.45)),
@@ -943,20 +920,19 @@ def place_holes(holes, pads, live, others, outline):
     return result
 
 
-def optimise_placement(fixed, makers, blocks, caps, module, outline, pad_nets, mode,
+def optimise_placement(fixed, makers, blocks, outline, pad_nets, mode,
                        seeds=(1, 2, 3, 4), steps=12000):
     """Simulated annealing over {ref: (x, y, rot)} for the free parts, RouteCost.
 
     blocks: areas no free part may touch. They hold for both PCB sides, because
-    each side is the upper one on one of the hands. caps: keycaps, which only the
-    reset button must keep clear of. module: centre of U1.
+    each side is the upper one on one of the hands.
     """
     refs = list(makers)
     model = RouteCost(outline, mode)
-    fixed_pins, spots = defaultdict(list), {}
+    fixed_pins, spots = defaultdict(list), defaultdict(list)
     for fp in fixed:
         for num, *pin in routing_pins(fp):
-            spots[(fp.GetReference(), num)] = pin[:2]
+            spots[(fp.GetReference(), num)].append(pin[:2])
             net = pad_nets.get((fp.GetReference(), num))
             if net and net != GND:
                 fixed_pins[net].append(tuple(pin))
@@ -971,8 +947,6 @@ def optimise_placement(fixed, makers, blocks, caps, module, outline, pad_nets, m
             if net and net != GND:
                 free_pins[net].append((ref, pin))
     static = model.prepare({n: p for n, p in fixed_pins.items() if n not in free_pins})
-    ux, uy = module
-    blocks_of = {ref: blocks + (caps if ref == "RSW1" else []) for ref in refs}
 
     def clear(a, b):
         return boxes_apart(a, b, GAP) or separation(a, b) >= GAP
@@ -990,29 +964,24 @@ def optimise_placement(fixed, makers, blocks, caps, module, outline, pad_nets, m
 
     def cap_distance(pl, ref):
         dx, dy = rotate(*pad1[ref], pl[ref][2])
-        return math.dist((pl[ref][0] + dx, pl[ref][1] + dy), spots[CAP_SERVES[ref]])
+        return min(math.dist((pl[ref][0] + dx, pl[ref][1] + dy), spot) for spot in spots[CAP_SERVES[ref]])
 
     def cost(pl):
         return model.total(nets_at(pl), static)[0] + 3 * sum(cap_distance(pl, r) for r in CAP_SERVES)
 
     def legal(pl, ref):
         mine = place(BODIES[ref], *pl[ref])
-        if ref == "J2":
-            # Under the module, between its pins, clear of the text and the antenna
-            half = SM_ROW_SPACING / 2 - 0.85 - GAP
-            return all(abs(x - ux) <= half
-                       and uy + SM_TEXT_END <= y <= uy + SM_BOTTOM - SM_ANTENNA for x, y in mine)
         if ref in CAP_SERVES and cap_distance(pl, ref) > CAP_MAX_DIST:
             return False
-        return (all(clear(mine, b) for b in blocks_of[ref])
+        return (all(clear(mine, b) for b in blocks)
                 and edge_margin(outline, mine) >= EDGE_GAP
-                and all(clear(mine, place(BODIES[o], *pl[o])) for o in pl if o not in (ref, "J2")))
+                and all(clear(mine, place(BODIES[o], *pl[o])) for o in pl if o != ref))
 
     xs, ys = [p[0] for p in outline], [p[1] for p in outline]
     centre = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
-    start_at = {"C1": (spots[CAP_SERVES["C1"]], 6), "C2": (spots[CAP_SERVES["C2"]], 6),
-                "J2": ((ux, uy + 2), 5), "RSW1": ((ux + 14, uy - 11), 6)}
-    rotations = {"J2": (0,)}                 # opening, and so the cable, away from the antenna
+    start_at = {"C1": (spots[CAP_SERVES["C1"]][0], 6), "C2": (spots[CAP_SERVES["C2"]][0], 6),
+                "J2": (KEEP["J2"][:2], 5)}
+    rotations = {"J2": (0,)}                 # opening towards the top edge
 
     kept = {ref: KEEP[ref] for ref in refs if legal(KEEP, ref)}
     free = [ref for ref in refs if ref not in kept]
@@ -1061,8 +1030,8 @@ def optimise_placement(fixed, makers, blocks, caps, module, outline, pad_nets, m
 
 # ── Notes on the board: which hand is up, and where its parts are ──
 # Each face tells the builder what lies on the other face for the hand that has this face up.
-NOTES = ((pcbnew.F_SilkS, "RIGHT HAND: SOCKETS + DIODES ON OTHER SIDE"),
-         (pcbnew.B_SilkS, "LEFT HAND: SOCKETS + DIODES ON OTHER SIDE"))
+NOTES = ((pcbnew.F_SilkS, "RIGHT HAND: SOCKETS +\nDIODES ON OTHER SIDE"),
+         (pcbnew.B_SilkS, "LEFT HAND: SOCKETS +\nDIODES ON OTHER SIDE"))
 NOTE_SIZE, NOTE_THICKNESS = 1.0, 0.15
 NOTE_CLEARANCE = 0.4         # mm to everything else, and to the outline
 
@@ -1114,7 +1083,7 @@ def find_note_spot(board, layer, text, taken, outline):
 
 
 def add_notes(board, blocked, outline):
-    """One line of silkscreen on each face, in the first free place found: clear of everything
+    """One text of two lines on each face, in the first free place found: clear of everything
     in `blocked` (pads, holes, switch bodies, sockets, the seats of the case holes, other
     parts and their silkscreen) and of the outline by NOTE_CLEARANCE. The two faces get
     different places if there are two, else the same one (they cannot touch: other faces).
@@ -1152,16 +1121,18 @@ def print_cost(board, outline):
 def suggest_pins(board, outline, mode, steps=30000):
     """Annealing over the GPIO map with the placement's cost; prints GPIO_NETS."""
     from gen_schematic_roba import FAST_PINS, GPIO_NETS, U1_PORTS
-    u1 = {int(num): tuple(pin) for num, *pin in
-          routing_pins(board.FindFootprintByReference("U1"))}
+    u1 = defaultdict(list)                   # two pads per number, one on each side
+    for num, *pin in routing_pins(board.FindFootprintByReference("U1")):
+        u1[int(num)].append(tuple(pin))
     usable = [n for n, port in U1_PORTS.items() if port.startswith("P") and n not in (13, 14)]
     nets = board_nets(board)
-    rest = {net: [p for p in nets["/" + net] if p not in u1.values()] for net in GPIO_NETS.values()}
+    mine = {pin for pins in u1.values() for pin in pins}
+    rest = {net: [p for p in nets["/" + net] if p not in mine] for net in GPIO_NETS.values()}
     model = RouteCost(outline, mode)
     static = model.prepare({n: p for n, p in nets.items() if n.strip("/") not in rest})
 
     def cost(pins):
-        return model.total({n: rest[n] + [u1[p]] for p, n in pins.items() if n}, static)[0]
+        return model.total({n: rest[n] + u1[p] for p, n in pins.items() if n}, static)[0]
 
     def allowed(pins):
         return all(n not in ("SCLK", "SDIO") or p in FAST_PINS for p, n in pins.items())
@@ -1226,22 +1197,25 @@ def generate_pcb(mode):
     where = fixed[-1].GetPosition()
     switch_area = place(POWER_SWITCH, mm(where.x), mm(where.y), -90)
 
-    # U1: centred in the pocket, the plastic of its header HEADER_TO_CAP above the keycap below it
+    # U1: centred in the pocket, its antenna end MODULE_TO_CAP above the keycap below it
     ux = round(sum(MCU_POCKET) / 2, 3)
     cap_top = min(y for c in caps for x, y in c if abs(x - ux) < cap + 0.5)
-    uy = round(cap_top - HEADER_TO_CAP - (-SM_PIN1_Y + HEADER_REACH), 3)
+    uy = round(cap_top - MODULE_TO_CAP - SM_BOTTOM, 3)
     fixed.append(put("U1", ux, uy))
-    u1_area = place(rect(-SM_WIDTH / 2, SM_TOP, SM_WIDTH / 2, SM_BOTTOM), ux, uy, 0)
+    module = rect(-SM_WIDTH / 2, SM_TOP, SM_WIDTH / 2, SM_BOTTOM)
+    u1_area = place(module, ux, uy, 0)
     if any(separation(u1_area, c) < 0.1 for c in caps):
         raise SystemExit("U1 collides with a keycap")
-    print(f"  U1 at ({ux}, {uy}), tips of the arms at y={uy + SM_EDGE:.3f}")
+    print(f"  U1 at ({ux}, {uy}), top edge of the board at y={uy + SM_TOP:.3f}")
     add_antenna_keepout(board, ux, uy)
-    # the left one covers the whole widened tip, the right one the arm's 4 mm
-    arm_width = ux - NOTCH_HALF - MCU_POCKET[0]
-    for x0, x1 in ((ARM_OUTER_X, MCU_POCKET[0] + arm_width), (ux + NOTCH_HALF, ux + NOTCH_HALF + arm_width)):
-        add_keepout(board, "arm tip", rect(x0, uy + SM_EDGE, x1, uy + TIP_KEEPOUT))
+    # The module lies on the PCB, and its underside has bare pads: no vias there
+    add_keepout(board, "module", u1_area, no_tracks=False, no_pour=False)
+    fixed.append(put("RSW1", *RESET[0]))
+    reset_area = place(RESET[1], *RESET[0])
+    if any(separation(reset_area, c) < GAP for c in caps):
+        raise SystemExit("RSW1 collides with a keycap")
 
-    edges = rounded_outline(outline_corners(ux, uy))
+    edges = rounded_outline(outline_corners(uy))
     outline = outline_polygon(edges)
     add_board_outline(board, edges)
     pads, live = [], []
@@ -1267,7 +1241,7 @@ def generate_pcb(mode):
         fp.SetPosition(vec(x, y))
         # under the screw head or spacer
         add_keepout(board, "case hole", disc(x, y, HOLE_KEEPOUT, 48))
-    blocks += [switch_area, u1_area] + sockets + pads + [disc(x, y, 4.55) for x, y in holes]
+    blocks += [switch_area, u1_area, reset_area] + sockets + pads + [disc(x, y, 4.55) for x, y in holes]
     for ref, (where, area) in OPTION.items():
         area = place(area, *where)
         if min(separation(area, b) for b in blocks) < GAP or edge_margin(outline, area) < EDGE_GAP:
@@ -1277,7 +1251,7 @@ def generate_pcb(mode):
 
     print(f"Optimising the free parts (cost: {mode})...")
     makers = {ref: FOOTPRINTS[symbols[ref][0]] for ref in BODIES}
-    placement = optimise_placement(fixed, makers, blocks, caps, (ux, uy), outline, pad_nets, mode)
+    placement = optimise_placement(fixed, makers, blocks, outline, pad_nets, mode)
     for ref, where in placement.items():
         put(ref, *where)
         blocks.append(place(BODIES[ref], *where))

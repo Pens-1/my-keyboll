@@ -7,8 +7,8 @@ parity check compare against these libraries.
 
 One PCB serves both hands. Right hand: F side up. Left hand: the same PCB
 flipped, B side up. Nothing is selected by jumpers:
-  - U1 sits on the upper side of each half. On the left it is mounted with its
-    parts facing the PCB, so every pin lands on the same hole as on the right.
+  - U1 sits on the upper side of each half, parts up, soldered flat on the PCB. Each
+    side has its own pads for it, both sets on the same nets.
   - Key sockets, diodes and the battery connector have pads on both PCB sides.
   - J1 (trackball sensor) is only fitted on the right half.
 ZMK builds the left and right firmware separately, so no pin detects the side.
@@ -25,8 +25,7 @@ Components (per half):
                BATIN = module pin 24; it is the same net (VBAT) as the module's B+ pad
   Q1, R1     : option, not fitted: P-MOSFET AO3401A and 1 Mohm, always both. Then leave
                JP1 open. OFF ties the gate to the source (off), ON leaves it to R1 (on)
-  RSW1       : reset button (RST -> GND); the module's own button is hidden
-               on the left half
+  RSW1       : reset button (RST -> GND)
   C1, C2     : 100 nF decoupling capacitors
   SW1-SW20   : key switches (4 x 5 matrix)
   D1-D20     : 1N4148 SOD-123, COLn -> SW -> D -> ROWn (col2row)
@@ -158,7 +157,7 @@ def power_sym(x, y, value, pwr_id, rot=0):
             f'  )\n')
 
 # Footprints in roba.pretty, by reference; the PCB generator uses the same names
-FOOTPRINTS = {"U1": "SuperMini_nRF52840_reversible", "J1": "pmw3610_connector",
+FOOTPRINTS = {"U1": "SuperMini_nRF52840_SMD_reversible", "J1": "pmw3610_connector",
               "J2": "JST_S2B-PH-SM4-TB_reversible", "SW21": "MSK-12C02_reversible",
               "RSW1": "SW_PUSH_6x3.5mm_reversible", "C1": "C_0603_back", "C2": "C_0603_back",
               "Q1": "SOT-23_back", "R1": "R_0603_back", "JP1": "SolderJumper_back"}
@@ -448,7 +447,7 @@ def generate():
     (date "2026-12-23")
     (rev "2.0")
     (comment 1 "One half. Right hand: F side up. Left hand: same PCB flipped, B side up")
-    (comment 2 "U1 on the left half: parts facing the PCB. J1 fitted on the right half only")
+    (comment 2 "U1 parts up on both halves, soldered flat on the PCB. J1 fitted on the right half only")
     (comment 3 "Matrix 4x5, COL->SW->D->ROW. Diode: 1N4148 SOD-123")
     (comment 4 "Battery: J2 -> SW21 -> JP1 (bridged) -> BATIN. Option: Q1 + R1 fitted, JP1 open")
   )

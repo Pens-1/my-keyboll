@@ -9,9 +9,9 @@ Usage: python3 render_halves.py    ->  right_half_top.png, left_half_top.png (as
                                        battery_option_empty.png (B side around SW21, Q1,
                                        R1 and JP1), battery_option_fitted.png (with Q1, R1),
                                        module_right.png, module_left.png (upper side at the
-                                       SuperMini, without parts)
-Not shown, because there is no model: key switches and caps, SuperMini module (only its
-pin headers are), slide switch SW21, battery connector J2, trackball sensor.
+                                       pads of the SuperMini, without parts)
+Not shown, because there is no model: key switches and caps, SuperMini module, slide
+switch SW21, battery connector J2, trackball sensor.
 """
 import math
 import os
@@ -80,9 +80,6 @@ def populate(hand):
         add_model(board, parts[ref], B, f"{KICAD_FP}/Capacitor_SMD.pretty", "C_0603_1608Metric")
     add_model(board, parts["RSW1"], upper, f"{KICAD_FP}/Button_Switch_THT.pretty",
               "SW_PUSH_1P1T_6x3.5mm_H4.3_APEM_MJTP1243", 0, (3.25, 0))
-    for x in (-7.62, 7.62):
-        add_model(board, parts["U1"], upper, f"{KICAD_FP}/Connector_PinHeader_2.54mm.pretty",
-                  "PinHeader_1x13_P2.54mm_Vertical", 0, (-x, 13.97 + 2.54))
     return board
 
 

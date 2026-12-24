@@ -1,7 +1,7 @@
 (export (version "E")
   (design
     (source "roba_supermini.kicad_sch")
-    (date "2026-12-24T03:48:32+0900")
+    (date "2026-12-24T10:33:16+0900")
     (tool "Eeschema 9.0.8-9.0.8~ubuntu24.04.1")
     (sheet (number "1") (name "/") (tstamps "/")
       (title_block
@@ -11,7 +11,7 @@
         (date "2026-12-23")
         (source "roba_supermini.kicad_sch")
         (comment (number "1") (value "One half. Right hand: F side up. Left hand: same PCB flipped, B side up"))
-        (comment (number "2") (value "U1 on the left half: parts facing the PCB. J1 fitted on the right half only"))
+        (comment (number "2") (value "U1 parts up on both halves, soldered flat on the PCB. J1 fitted on the right half only"))
         (comment (number "3") (value "Matrix 4x5, COL->SW->D->ROW. Diode: 1N4148 SOD-123"))
         (comment (number "4") (value "Battery: J2 -> SW21 -> JP1 (bridged) -> BATIN. Option: Q1 + R1 fitted, JP1 open"))
         (comment (number "5") (value ""))
@@ -613,9 +613,9 @@
       (tstamps "11543dfc-a653-5f49-a5a4-94dbfb8e51dc"))
     (comp (ref "U1")
       (value "SuperMini_nRF52840")
-      (footprint "roba:SuperMini_nRF52840_reversible")
+      (footprint "roba:SuperMini_nRF52840_SMD_reversible")
       (fields
-        (field (name "Footprint") "roba:SuperMini_nRF52840_reversible")
+        (field (name "Footprint") "roba:SuperMini_nRF52840_SMD_reversible")
         (field (name "Datasheet"))
         (field (name "Description")))
       (libsource (lib "roba") (part "SuperMini_nRF52840") (description ""))
