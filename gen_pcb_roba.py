@@ -25,10 +25,13 @@ side with the key switches, "lower" the side with the sockets.
   C1, C2  always on B, so clear of the key switches there too
   Q1, R1, JP1  always on B: option for the battery current, see gen_schematic_roba.py
   J1      right half only
+  H1-H6   2.2 mm case holes for M2 screws, not plated
+  notes   one line of silkscreen on each face: which hand it is for, and that its sockets and
+          diodes are on the other face (add_notes)
 
 Fixed parts : SW1-20 (old key centres), D1-20, SW21, J1 (old position), H1-H6 (old
               positions, moved as little as the pads allow), U1 (as low as the keycap
-              below it allows; the outline goes beyond its USB end, see SM_EDGE), Q1, R1, JP1
+              below it allows, HEADER_TO_CAP from the header's plastic; the outline goes beyond its USB end, see SM_EDGE), Q1, R1, JP1
               (between SW17 and the thumb keys, clear of the switch bodies)
 Free parts  : J2, C1, C2, RSW1 (kept at KEEP while nothing is in the way)
 Run check_reversible.py afterwards for an independent check of both hands.
@@ -37,7 +40,6 @@ import math
 import os
 import random
 import re
-import shutil
 import subprocess
 import sys
 from collections import defaultdict
@@ -77,6 +79,11 @@ SM_PIN12_TO_PCB = 1.05
 SM_PIN1_Y = -SM_PIN_PITCH * 11 / 2.0
 SM_TOP = SM_PIN1_Y - SM_PIN1_TO_PCB
 SM_BOTTOM = -SM_PIN1_Y + SM_PIN12_TO_PCB
+# The plastic of a pin header reaches 1.27 mm (half a pitch) beyond the centre of its last pin,
+# further than the module's board (SM_PIN12_TO_PCB), and the header sits on the lower side of
+# the module. The keycap below U1 must stay HEADER_TO_CAP from that plastic.
+HEADER_REACH = 1.27
+HEADER_TO_CAP = 0.8
 # Notch under the USB shell: on the left half the module lies face down, and its shell
 # (3.2 mm high) is taller than the header spacers (2.5 mm). The shell is 9.0 mm wide and
 # up to 7.35 mm long, its solder legs reach 6.18 mm from the centre line, and its rear
@@ -488,10 +495,13 @@ FOOTPRINTS = {fp_name: factory for fp_name, factory in (
 
 
 def write_library():
-    shutil.rmtree(FP_LIB, ignore_errors=True)
-    os.makedirs(FP_LIB)
+    """Write the footprints of this generator; others in roba.pretty (made by hand) stay."""
+    os.makedirs(FP_LIB, exist_ok=True)
     io = pcbnew.PCB_IO_KICAD_SEXPR()
-    for factory in FOOTPRINTS.values():
+    for name, factory in FOOTPRINTS.items():
+        old = os.path.join(FP_LIB, name + ".kicad_mod")
+        if os.path.exists(old):
+            os.remove(old)
         io.FootprintSave(FP_LIB, factory())
 
 
@@ -876,9 +886,13 @@ POWER_SWITCH = rect(-4.25, -2.7, 4.25, 2.9)
 CAP_MAX_DIST = 5.0            # mm from capacitor VCC pad to the VCC pin it serves
 CAP_SERVES = {"C1": ("U1", "21"), "C2": ("J1", "4")}
 JST_CABLE = 4.0               # mm kept free in front of the battery socket
-SPACER_RADII = (3.5, 3.0, 2.6)   # M4 spacer or screw head on either side
-# Copper stays this far from the centre of a case hole: a screw head or nut (8 mm across
-# corners) that scratches the solder mask must not touch the battery.
+# Case holes: 2.2 mm, not plated, for M2 screws. Their seats (copper-free areas, keepouts) are
+# the size they had for the M4 holes of the earlier board, and the holes did not move.
+MOUNT_FOOTPRINT = "MountingHole_2.2mm_M2"   # KiCad standard footprint
+HOLE_EDGE_R = 2.15            # edge distance of a hole is measured from this radius, as before
+SPACER_RADII = (3.5, 3.0, 2.6)   # spacer or screw head on either side
+# Copper stays this far from the centre of a case hole: a screw head, nut or spacer (the M4
+# nut of the earlier board was 8 mm across corners) that scratches the solder mask must not touch the battery.
 HOLE_KEEPOUT = 4.25
 QUARTERS = (0, 90, 180, 270)
 
@@ -900,7 +914,7 @@ OPTION = {"Q1": ((116.0, 122.9, 90), rect(-2.45, -1.45, 2.45, 1.45)),
 
 
 def place_holes(holes, pads, live, others, outline):
-    """Move each M4 hole as little as possible until its spacer clears all pads, and
+    """Move each M2 hole as little as possible until its spacer clears all pads, and
     HOLE_KEEPOUT the live ones (battery and VCC); add_keepout() does it for tracks.
 
     Where a full-size spacer finds no room within 5 mm, a smaller one is tried; the
@@ -916,7 +930,7 @@ def place_holes(holes, pads, live, others, outline):
             return (all(disc_gap(x, y, radius, p) >= 0.1 for p in near)
                     and all(disc_gap(x, y, HOLE_KEEPOUT, p) >= 0 for p in live)
                     and all(disc_gap(x, y, radius, p) >= 0.25 for p in others)
-                    and edge_margin(outline, disc(x, y, 2.15)) >= 1.5)
+                    and edge_margin(outline, disc(x, y, HOLE_EDGE_R)) >= 1.5)
         for radius in SPACER_RADII:
             spot = next(((x0 + dx, y0 + dy) for dx, dy in ring if fits(x0 + dx, y0 + dy, radius)), None)
             if spot:
@@ -1045,6 +1059,80 @@ def optimise_placement(fixed, makers, blocks, caps, module, outline, pad_nets, m
     return best
 
 
+# ── Notes on the board: which hand is up, and where its parts are ──
+# Each face tells the builder what lies on the other face for the hand that has this face up.
+NOTES = ((pcbnew.F_SilkS, "RIGHT HAND: SOCKETS + DIODES ON OTHER SIDE"),
+         (pcbnew.B_SilkS, "LEFT HAND: SOCKETS + DIODES ON OTHER SIDE"))
+NOTE_SIZE, NOTE_THICKNESS = 1.0, 0.15
+NOTE_CLEARANCE = 0.4         # mm to everything else, and to the outline
+
+
+def note_text(board, layer, text, x, y, angle):
+    t = pcbnew.PCB_TEXT(board)
+    t.SetText(text)
+    t.SetLayer(layer)
+    t.SetTextSize(vec(NOTE_SIZE, NOTE_SIZE))
+    t.SetTextThickness(mm_to_nm(NOTE_THICKNESS))
+    t.SetMirrored(layer == pcbnew.B_SilkS)       # readable from its own side
+    t.SetTextAngleDegrees(angle)
+    t.SetPosition(vec(x, y))
+    return t
+
+
+def text_box(t):
+    box = t.GetBoundingBox()
+    return rect(mm(box.GetLeft()), mm(box.GetTop()), mm(box.GetRight()), mm(box.GetBottom()))
+
+
+def silk_boxes(board):
+    """Boxes of the silkscreen drawings and texts of all footprints."""
+    boxes = []
+    for fp in board.GetFootprints():
+        for g in fp.GraphicalItems():
+            if g.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS) and (g.GetClass() != "PCB_TEXT" or g.IsVisible()):
+                box = g.GetBoundingBox()
+                boxes.append(rect(mm(box.GetLeft()), mm(box.GetTop()), mm(box.GetRight()), mm(box.GetBottom())))
+    return boxes
+
+
+def find_note_spot(board, layer, text, taken, outline):
+    """(x, y, angle) of the anchor of the first free place, or None."""
+    xs, ys = [p[0] for p in outline], [p[1] for p in outline]
+    for angle in (0, 90):
+        box = note_text(board, layer, text, 0, 0, angle).GetBoundingBox()
+        w, h = mm(box.GetWidth()), mm(box.GetHeight())
+        cx0, cy0 = mm(box.GetCenter().x), mm(box.GetCenter().y)          # centre of the box, from the anchor
+        for iy in range(int((max(ys) - min(ys)) / 0.5) + 1):
+            for ix in range(int((max(xs) - min(xs)) / 0.5) + 1):
+                x, y = min(xs) + ix * 0.5, min(ys) + iy * 0.5             # centre of the box
+                mine = rect(x - w / 2 - NOTE_CLEARANCE, y - h / 2 - NOTE_CLEARANCE,
+                            x + w / 2 + NOTE_CLEARANCE, y + h / 2 + NOTE_CLEARANCE)
+                if edge_margin(outline, rect(x - w / 2, y - h / 2, x + w / 2, y + h / 2)) >= NOTE_CLEARANCE \
+                        and all(boxes_apart(mine, b, 0) or separation(mine, b) > 0 for b in taken):
+                    return x - cx0, y - cy0, angle
+    return None
+
+
+def add_notes(board, blocked, outline):
+    """One line of silkscreen on each face, in the first free place found: clear of everything
+    in `blocked` (pads, holes, switch bodies, sockets, the seats of the case holes, other
+    parts and their silkscreen) and of the outline by NOTE_CLEARANCE. The two faces get
+    different places if there are two, else the same one (they cannot touch: other faces).
+    Horizontal or vertical, searched in steps of 0.5 mm from the top left."""
+    base = list(blocked) + silk_boxes(board)
+    placed = []
+    for layer, text in NOTES:
+        spot = find_note_spot(board, layer, text, base + placed, outline) or \
+            find_note_spot(board, layer, text, base, outline)
+        if not spot:
+            raise SystemExit(f"no room for the note on {board.GetLayerName(layer)}")
+        t = note_text(board, layer, text, *spot)
+        board.Add(t)
+        placed.append(text_box(t))
+        print(f"  Note on {board.GetLayerName(layer)}: anchor ({spot[0]:.1f}, {spot[1]:.1f}), {spot[2]} degrees, "
+              f"box {mm(t.GetBoundingBox().GetWidth()):.1f} x {mm(t.GetBoundingBox().GetHeight()):.1f} mm")
+
+
 def board_nets(board):
     nets = defaultdict(list)
     for fp in board.GetFootprints():
@@ -1138,10 +1226,10 @@ def generate_pcb(mode):
     where = fixed[-1].GetPosition()
     switch_area = place(POWER_SWITCH, mm(where.x), mm(where.y), -90)
 
-    # U1: centred in the pocket, its lower end 0.4 mm above the keycap below it
+    # U1: centred in the pocket, the plastic of its header HEADER_TO_CAP above the keycap below it
     ux = round(sum(MCU_POCKET) / 2, 3)
     cap_top = min(y for c in caps for x, y in c if abs(x - ux) < cap + 0.5)
-    uy = round(cap_top - 0.4 - SM_BOTTOM, 3)
+    uy = round(cap_top - HEADER_TO_CAP - (-SM_PIN1_Y + HEADER_REACH), 3)
     fixed.append(put("U1", ux, uy))
     u1_area = place(rect(-SM_WIDTH / 2, SM_TOP, SM_WIDTH / 2, SM_BOTTOM), ux, uy, 0)
     if any(separation(u1_area, c) < 0.1 for c in caps):
@@ -1169,9 +1257,8 @@ def generate_pcb(mode):
     print("  Case holes:")
     holes = place_holes(old["holes"], pads, live, [u1_area, switch_area] + sockets, outline)
     for i, (x, y) in enumerate(holes, 1):
-        fp = pcbnew.FootprintLoad("/usr/share/kicad/footprints/MountingHole.pretty",
-                                  "MountingHole_4.3mm_M4")
-        fp.SetFPID(pcbnew.LIB_ID("MountingHole", "MountingHole_4.3mm_M4"))
+        fp = pcbnew.FootprintLoad("/usr/share/kicad/footprints/MountingHole.pretty", MOUNT_FOOTPRINT)
+        fp.SetFPID(pcbnew.LIB_ID("MountingHole", MOUNT_FOOTPRINT))
         fp.SetReference(f"H{i}")
         fp.Reference().SetVisible(False)
         fp.SetAttributes(pcbnew.FP_BOARD_ONLY | pcbnew.FP_EXCLUDE_FROM_BOM
@@ -1193,6 +1280,8 @@ def generate_pcb(mode):
     placement = optimise_placement(fixed, makers, blocks, caps, (ux, uy), outline, pad_nets, mode)
     for ref, where in placement.items():
         put(ref, *where)
+        blocks.append(place(BODIES[ref], *where))
+    add_notes(board, blocks, outline)
 
     assign_nets(board, pad_nets)
     board.Save(PCB_FILE)

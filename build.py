@@ -7,7 +7,9 @@ One command from the generators to checked fabrication files:
     python3 build.py --reroute    # new routing in any case
 
 schematic -> ERC -> placement, routing, GND pour, DRC -> check_reversible.py -> the
-firmware's check_pcb.py -> fab/ -> comparison of fab/ with the board -> pictures.
+firmware's check_pcb.py -> fab/ -> comparison of fab/ with the board (the board's holes against
+the drill files, and every file of the zip, line by line, against a new export of the board;
+only the date and version lines are left out) -> pictures.
 Stops at the first step that fails, with exit code 1. fab/ is emptied at the start, so
 Gerbers in it always belong to a board that passed. Prints the time of each step.
 """
@@ -16,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from collections import Counter
@@ -77,8 +80,36 @@ def fab():
     return True
 
 
-def compare_fab():
-    """Drill files against the holes of the board, and all files there."""
+# Lines with the date and the program version: they differ from run to run
+VOLATILE = re.compile(r"TF\.CreationDate|TF\.GenerationSoftware|^G04 Created by KiCad|^; DRILL file"
+                      r'|"CreationDate"|"Version"')
+
+
+def same_files(zip_path, folder):
+    """Every file of the zip against the file of the same name in folder, line by line, without
+    the date and version lines. Returns the number of differences and prints the first of each."""
+    bad = 0
+    with zipfile.ZipFile(zip_path) as z:
+        names = sorted(z.namelist())
+        if names != sorted(os.listdir(folder)):
+            print(f"  files differ: zip {names}, board {sorted(os.listdir(folder))}")
+            return 1
+        for name in names:
+            old = [l for l in z.read(name).decode().splitlines() if not VOLATILE.search(l)]
+            with open(os.path.join(folder, name)) as f:
+                new = [l for l in f.read().splitlines() if not VOLATILE.search(l)]
+            diff = [(i + 1, a, b) for i, (a, b) in enumerate(zip(old, new)) if a != b]
+            wrong = len(diff) + abs(len(old) - len(new))
+            bad += wrong > 0
+            print(f"  {name}: {len(new)} lines, {wrong} different" + (f", first: line {diff[0][0]}" if diff else ""))
+    return bad
+
+
+def compare_fab(zip_path=None):
+    """The board against fab/: its drill files against the holes of the board, and all files
+    of the zip (every copper, mask, silkscreen, paste, outline and drill file) against the files
+    that the board gives now, line by line."""
+    zip_path = zip_path or os.path.join(route_pcb.FAB_DIR, f"{route_pcb.NAME}-gerber.zip")
     board = pcbnew.LoadBoard(route_pcb.PCB_FILE)
     mm = pcbnew.ToMM
     want = {"PTH": Counter(), "NPTH": Counter()}
@@ -93,7 +124,7 @@ def compare_fab():
             note("NPTH" if p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH else "PTH", p.GetPosition(),
                  p.GetDrillSize().x)
     ok = True
-    with zipfile.ZipFile(os.path.join(route_pcb.FAB_DIR, f"{route_pcb.NAME}-gerber.zip")) as z:
+    with zipfile.ZipFile(zip_path) as z:
         names = z.namelist()
         for kind, holes in want.items():
             text = z.read(f"{route_pcb.NAME}-{kind}.drl").decode()
@@ -114,7 +145,11 @@ def compare_fab():
             ok = ok and not left
             print(f"  {kind}: {len(got)} holes in the file, {sum(holes.values())} on the board, {len(left)} missing")
     print(f"  {len(names)} files")
-    return ok and len(names) == 12
+    with tempfile.TemporaryDirectory() as tmp:
+        route_pcb.export_gerbers(tmp)
+        different = same_files(zip_path, tmp)
+    print(f"  files that differ from the board's output: {different}")
+    return ok and len(names) == 12 and not different
 
 
 def main():

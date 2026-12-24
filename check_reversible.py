@@ -15,6 +15,8 @@ marbastlib の Choc V2 ソケット（reference/marbastlib）、SuperMini の 26
   8. 後付けの MOSFET（Q1・R1・JP1、全部 B 面）: 足型の向き、つなぎ方、
      付ける・付けない と SW21 の入・切 の全部の組み合わせで電池がショートしないこと
   9. 取り付け穴（H1〜H6）のまわりの銅と、めっき穴の輪の幅
+  7 と 5 にも: ヘッダの樹脂（端のピンから 1.27 mm）からキャップまで 0.6 mm 以上、取り付け穴 2.2 mm × 6（めっきなし）に
+     M2 のねじが通ること、各面の「反対の面にソケットとダイオード」の文字がパッド・穴・外形・ほかの文字・ソケットにかからないこと
 使い方: python3 -B check_reversible.py [基板のパス]   （NG があれば終了コード 1）
 書き方は電装の logger-ext/verify.py（OK / NG の行、最後に全体の合否）にそろえた。
 """
@@ -45,7 +47,12 @@ MIN_GAP = 0.2           # 部品どうしのすき間の下限
 SM_NAMES = {"TXD": "P0.06", "RXD": "P0.08", "EXTVCC": "VCC", "RESET": "RST", "VBAT": "BATIN"}
 # JLCPCB の下限（jlcpcb.com/capabilities/pcb-capabilities、2 層 1 oz）
 JLC_RING, JLC_EDGE = 0.18, 0.2           # めっき穴の輪（推奨 0.25）、銅から外形
-HOLE_KEEPOUT = 4.25                      # 取り付け穴の中心から銅まで（M4 のナットの角まで 4.05）
+HOLE_KEEPOUT = 4.25                      # 取り付け穴の中心から銅まで（ナット・スペーサー・ねじ頭が塗膜を傷つけても触れない距離）
+# 取り付け穴（M2 のねじ）: 穴の直径と数、頭と軸の太さ + 余裕。基板の面でのスイッチ本体と、縁の高さのスイッチ（ひさし）
+MOUNT_DIA, MOUNT_COUNT, M2_HEAD, M2_SHAFT, SCREW_PLAY = 2.2, 6, 4.0, 2.0, 0.4
+SWITCH_AT_PCB, SWITCH_RIM = 13.95, 15.0
+# ヘッダの樹脂: 端のピンの中心から 1.27 mm（ピッチの半分）、列の中心から左右 1.27 mm。キャップ（18 mm 角）まで
+HEADER_REACH, HEADER_TO_CAP = 1.27, 0.6
 LIVE = ("/BATT", "/BATIN", "/SWON", "/GATE", "VCC")
 # メーカーの基板データ由来の寸法（1 番ピンの中心から。github.com/Silico-Biomancer/supermini-nrf52840-kicad）
 SM_PCB, SM_USB, SM_END, SM_HALF = 4.03, 4.55, 1.05, 9.02     # 端 / USB の先 / 12 番から反対の端 / 半幅
@@ -400,6 +407,16 @@ def collisions(b, part, keys, socket):
                 group += [(r, "Q1・R1・JP1", option_shapes(part[r], put)) for r in ("Q1", "R1", "JP1")]
                 group += [(r, "C1・C2", [put(part[r], B, box(-0.8, -0.4, 0.8, 0.4))] + [put(part[r], B, box(x - .475, -.5, x + .475, .5)) for x in (-.8, .8)])
                           for r in ("C1", "C2")]
+        # 各面の文字は、その面が下になる手ではソケット・ダイオード・端子の下に、上になる手ではスイッチ・U1 の下に隠れない。
+        # 取り付け穴の座（7 mm）の下にも隠さない
+        for face, group, what in ((low, lower, "下"), (up, upper, "上")):
+            for t in note_texts(b, face):
+                box_ = t.GetBoundingBox()
+                area = box(mm(box_.GetLeft()), mm(box_.GetTop()), mm(box_.GetRight()), mm(box_.GetBottom()))
+                hidden = sorted({f"{r}/{k}" for r, k, shapes in group if k in ("ソケット", "ダイオード", "スイッチ", "U1", "U1 の足", "SW21", "J2", "RSW1", "Q1・R1・JP1", "C1・C2", "J1")
+                                 and min(gap(area, q) for q in shapes) <= 0})
+                seat = [r for r, h in screws if gap(area, h) <= 0]
+                report(hidden[:6] + seat, f"{hand}手で{what}になる面の文字「{t.GetText()[:12]}…」が、{'ソケット・ダイオード・' if what == '下' else 'スイッチ・'}ほかの部品と取り付け穴の座の下に隠れない")
         for name, group in (("下の面", lower), ("上の面", upper)):
             least = {}
 
@@ -421,23 +438,97 @@ def collisions(b, part, keys, socket):
                             note("ソケット - ほかの穴", min(gap(p, h) for p in s1), f"{r1}/{r2}")
                 if group is lower or k1 == "Q1・R1・JP1":
                     for r2, h in screws:
-                        note(f"{k1} - M4 の座（7 mm）", min(gap(p, h) for p in s1), f"{r1}/{r2}")
+                        note(f"{k1} - 取り付け穴の座（7 mm）", min(gap(p, h) for p in s1), f"{r1}/{r2}")
             rows = sorted((v, k, w) for k, (v, w) in least.items())
             bad = [(k, w, round(v, 2)) for v, k, w in rows if v < MIN_GAP]
             report(bad, f"{hand}手 {name}: 一番せまいのは {rows[0][1]} の {rows[0][0]:.2f} mm（{rows[0][2]}）、{MIN_GAP} mm 以上")
             print("      " + "、".join(f"{k} {v:.2f}（{w}）" for v, k, w in rows[1:9]))
             best.append(rows[0])
-    # 上の面の M4: スイッチの間なので、入る直径を出すだけ（基板の面でのスイッチは 13.9 mm 角）
-    low_body = [put(fp, F, box(-6.95, -6.95, 6.95, 6.95), 0, key_centre(fp)) for fp in keys]
-    size = {r: 2 * min(gap(p, circle(mm(f.GetPosition().x), mm(f.GetPosition().y), 0.01)) for p in low_body)
-            for r, f in part.items() if r[0] == "H"}
-    check(min(size.values()) >= 4.3, "上の面で M4 の軸（4.3 mm）が通る。スイッチに当たらない直径: " + "、".join(f"{r} {v:.1f}" for r, v in sorted(size.items())))
+    # 取り付け穴: 直径 2.2 mm・めっきなし・6 個。上の面のねじは、スイッチの間（基板の面では 13.95 mm 角、回転も入れる）を通る。
+    # 頭 4.0 + 0.4 が基板の面で、軸 2.0 + 0.4 が縁の高さ（15.0 mm 角）で、スイッチに当たらずに入ること
+    mounts = {r: f for r, f in part.items() if r[0] == "H"}
+    drills = [(r, p.GetAttribute(), round(mm(p.GetDrillSize().x), 3), round(mm(p.GetDrillSize().y), 3)) for r, f in mounts.items() for p in f.Pads()]
+    check(len(mounts) == MOUNT_COUNT and len(drills) == MOUNT_COUNT and all(a == pcbnew.PAD_ATTRIB_NPTH and abs(x - MOUNT_DIA) < 0.001 and abs(y - MOUNT_DIA) < 0.001
+                                                                          for _, a, x, y in drills),
+          f"取り付け穴は {len(mounts)} 個、全部めっきなしで直径 {MOUNT_DIA} mm: " + "、".join(sorted({f'{x}' for _, _, x, _ in drills})) + " mm")
+
+    def free_diameter(side):
+        body = [put(fp, F, box(-side / 2, -side / 2, side / 2, side / 2), 0, key_centre(fp)) for fp in keys]
+        return {r: 2 * min(gap(p, circle(mm(f.GetPosition().x), mm(f.GetPosition().y), 0.01)) for p in body) for r, f in mounts.items()}
+    at_pcb, at_rim = free_diameter(SWITCH_AT_PCB), free_diameter(SWITCH_RIM)
+    need_head, need_shaft = M2_HEAD + SCREW_PLAY, M2_SHAFT + SCREW_PLAY
+    check(min(at_pcb.values()) >= need_head, f"上の面で M2 の頭（{M2_HEAD} + {SCREW_PLAY} = {need_head:.1f} mm）が、基板の面のスイッチ（{SWITCH_AT_PCB} mm 角）に当たらない直径: "
+          + "、".join(f"{r} {v:.2f}" for r, v in sorted(at_pcb.items())))
+    check(min(at_rim.values()) >= need_shaft, f"縁の高さ（{SWITCH_RIM} mm 角）で M2 の軸（{M2_SHAFT} + {SCREW_PLAY} = {need_shaft:.1f} mm）が通る直径: "
+          + "、".join(f"{r} {v:.2f}" for r, v in sorted(at_rim.items())))
     cap = [put(fp, F, box(-9, -9, 9, 9), 0, key_centre(fp)) for fp in keys]            # 18 mm のキーキャップ
     tall = {"U1": put(u1, F, box(-SM_HALF, -13.97 - SM_PCB, SM_HALF, 13.97 + SM_END)), "RSW1": put(part["RSW1"], F, box(-3, -1.75, 3, 1.75))}
     room = {r: min(gap(p, c) for c in cap) for r, p in tall.items()}
     check(min(room.values()) >= 0.3, "キーキャップ（18 mm 角）とのすき間: " + "、".join(f"{r} {v:.2f} mm" for r, v in room.items()))
     lap = min(gap(p, q) for i, p in enumerate(cap) for q in cap[i + 1:])
     check(lap >= 0, f"キーキャップどうしのすき間 {lap:.2f} mm")
+
+
+def note_texts(b, face):
+    """基板に直接書いた文字（足型に付いていない物）。face = B なら B 面のシルク"""
+    silk = pcbnew.B_SilkS if face == B else pcbnew.F_SilkS
+    return [t for t in b.GetDrawings() if t.GetClass() == "PCB_TEXT" and t.GetLayer() == silk]
+
+
+NOTES = {F: "RIGHT HAND: SOCKETS + DIODES ON OTHER SIDE", B: "LEFT HAND: SOCKETS + DIODES ON OTHER SIDE"}
+
+
+def notes(b, board):
+    """== 6. 各面の「ソケットとダイオードは反対の面」の文字: 内容・向き・太さ・まわりの物とのすき間"""
+    around = 0.2
+    for face, want in NOTES.items():
+        mine = note_texts(b, face)
+        check(len(mine) == 1 and mine[0].GetText() == want, f"{b.GetLayerName(face)[0]} 面の文字は「{want}」の 1 つ")
+        if len(mine) != 1:
+            continue
+        t = mine[0]
+        box_ = t.GetBoundingBox()
+        rect_ = pcbnew.SHAPE_RECT(box_.GetPosition(), box_.GetWidth(), box_.GetHeight())
+        crowd = []
+        for f in b.GetFootprints():
+            for p in f.Pads():
+                if any(p.IsOnLayer(layer) for layer in (F, B)) and p.GetEffectiveShape(face).Collide(rect_, pcbnew.FromMM(around)):
+                    crowd.append((f.GetReference(), p.GetNumber() or "穴"))
+            for g in f.GraphicalItems():
+                if g.GetLayer() == t.GetLayer() and (g.GetClass() != "PCB_TEXT" or g.IsVisible()) and g.GetBoundingBox().Intersects(box_):
+                    crowd.append((f.GetReference(), "文字・線"))
+        crowd += [("基板", "文字") for o in b.GetDrawings() if o.m_Uuid != t.m_Uuid and o.GetLayer() == t.GetLayer() and o.GetBoundingBox().Intersects(box_)]
+        line = board.Outline(0)
+        near = mm(min(line.CSegment(i).Distance(c) for i in range(line.SegmentCount())
+                      for c in (box_.GetPosition(), box_.GetEnd(), pcbnew.VECTOR2I(box_.GetLeft(), box_.GetBottom()), pcbnew.VECTOR2I(box_.GetRight(), box_.GetTop()))))
+        inside = all(board.Contains(c) for c in (box_.GetPosition(), box_.GetEnd(), pcbnew.VECTOR2I(box_.GetLeft(), box_.GetBottom()), pcbnew.VECTOR2I(box_.GetRight(), box_.GetTop())))
+        rim = any(line.CSegment(i).Distance(pcbnew.VECTOR2I(box_.GetLeft() + box_.GetWidth() * k // 20, y)) < pcbnew.FromMM(0.3)
+                  for i in range(line.SegmentCount()) for k in range(21) for y in (box_.GetTop(), box_.GetBottom()))
+        report(crowd, f"{b.GetLayerName(face)[0]} 面の文字が、パッド・穴・ほかの文字・線にかからない（{around} mm のすき間つき）")
+        check(inside and not rim and near >= 0.3, f"{b.GetLayerName(face)[0]} 面の文字の箱が基板の中で、外形から {near:.2f} mm（0.3 以上）")
+        check(t.IsMirrored() == (face == B) and mm(t.GetTextSize().y) >= 1.0 and mm(t.GetTextThickness()) >= 0.15 - 1e-6 and t.GetTextAngleDegrees() % 90 == 0,
+              f"{b.GetLayerName(face)[0]} 面の文字: その面から読める向き{'（鏡文字）' if face == B else ''}、高さ {mm(t.GetTextSize().y):.2f} mm・線 {mm(t.GetTextThickness()):.2f} mm（1.0・0.15 以上）")
+
+
+def header_room(part, keys):
+    """ヘッダの樹脂からキャップまで。基板の U1 の穴の座標から計算する（生成器の値は使わない）"""
+    u1 = part["U1"]
+    pads = [p.GetPosition() for p in u1.Pads()]
+    xs = sorted({round(mm(p.GetPosition().x), 3) for p in u1.Pads() if p.GetNumber() in ("1", "24")})
+    ys = [mm(p.y) for p in pads]
+    resin = box(xs[0] - HEADER_REACH, min(ys) - HEADER_REACH, xs[-1] + HEADER_REACH, max(ys) + HEADER_REACH)
+    out, rows = [], []
+    for view in (View("右"), View("左")):
+        mine = [(view.sx * x, y) for x, y in resin]
+        least = (99, "")
+        for fp in keys:
+            cx, cy = view.pt(key_centre(fp))
+            cap = [(cx + a, cy + c) for a, c in (turn(x, y, view.rot(fp.GetOrientationDegrees())) for x, y in box(-9, -9, 9, 9))]
+            least = min(least, (gap(mine, cap), fp.GetReference()))
+        out.append((view.hand, *least))
+        rows.append(f"{view.hand}手 {least[0]:.2f} mm（{least[1]}）")
+    check(all(g >= HEADER_TO_CAP for _, g, _ in out), f"ヘッダの樹脂（端のピンから {HEADER_REACH} mm、列の中心から ±{HEADER_REACH} mm）から 18 mm 角のキャップまで "
+          + "、".join(rows) + f"（{HEADER_TO_CAP} mm 以上）")
 
 
 def main():
@@ -816,10 +907,12 @@ def main():
     slots = [(f.GetReference(), p.GetNumber()) for f in b.GetFootprints() for p in f.Pads()
              if p.HasHole() and p.GetDrillSize().x != p.GetDrillSize().y]
     report(slots, "長穴なし（めっきあり・なしとも。JLCPCB の下限はめっきあり 0.5 mm）")
-    small = [(t.GetText(), round(mm(t.GetTextSize().y), 2)) for f in b.GetFootprints()
-             for t in list(f.GraphicalItems()) + [f.Reference(), f.Value()] if t.GetClass() in ("PCB_TEXT", "PCB_FIELD") and t.IsVisible()
+    small = [(t.GetText(), round(mm(t.GetTextSize().y), 2)) for f in [*b.GetFootprints(), b]
+             for t in (list(f.GraphicalItems()) + [f.Reference(), f.Value()] if f is not b else list(b.GetDrawings())) if t.GetClass() in ("PCB_TEXT", "PCB_FIELD") and t.IsVisible()
              and t.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS) and (t.GetTextSize().y < 999999 or t.GetTextThickness() < 149999)]
     report(sorted(set(small)), "シルクの文字は全部 高さ 1.0 mm・線 0.15 mm 以上")
+    header_room(part, keys)
+    notes(b, board)
     collisions(b, part, keys, socket)
     option(b, part, lever, N)
     case_holes(b, part)

@@ -654,13 +654,24 @@ def run_drc():
     return not (unconnected or parity or report["violations"])
 
 
+def cli(*args):
+    subprocess.run(["kicad-cli", "pcb", *args], check=True, capture_output=True)
+
+
+def export_gerbers(folder):
+    """Gerber, drill and job files of PCB_FILE into folder; returns their names."""
+    cli("export", "gerbers", "-l", "F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,"
+        "Edge.Cuts", "--subtract-soldermask", "-o", folder + "/", PCB_FILE)
+    cli("export", "drill", "--format", "excellon", "--excellon-units", "mm",
+        "--excellon-separate-th", "-o", folder + "/", PCB_FILE)
+    return sorted(os.listdir(folder))
+
+
 def make_fab():
     """Renders, and Gerber + drill files as fab/roba_supermini-gerber.zip.
 
     After fab_pcb.py of logger-ext, without the assembly files (hand-soldered board).
     """
-    def cli(*args):
-        subprocess.run(["kicad-cli", "pcb", *args], check=True, capture_output=True)
     for side in ("top", "bottom"):
         wait_for_room()
         cli("render", "--side", side, "--width", "1800", "--height", "1500", "--background",
@@ -668,11 +679,7 @@ def make_fab():
     gerber = os.path.join(FAB_DIR, "gerber")
     shutil.rmtree(gerber, ignore_errors=True)
     os.makedirs(gerber)
-    cli("export", "gerbers", "-l", "F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,"
-        "Edge.Cuts", "--subtract-soldermask", "-o", gerber + "/", PCB_FILE)
-    cli("export", "drill", "--format", "excellon", "--excellon-units", "mm",
-        "--excellon-separate-th", "-o", gerber + "/", PCB_FILE)
-    files = sorted(os.listdir(gerber))
+    files = export_gerbers(gerber)
     with zipfile.ZipFile(os.path.join(FAB_DIR, f"{NAME}-gerber.zip"), "w",
                          zipfile.ZIP_DEFLATED) as z:
         for f in files:
