@@ -6,16 +6,22 @@ Used by gen_pcb_roba.py; the placement is final before anything here runs.
   DSN -> Freerouting -> SES -> repair of narrow tracks -> GND pour on both layers with
   stitching vias -> DRC with schematic parity; again with another net order until all passes
 
-All constraints are rules, no track is placed by hand: the areas around the case holes and
-the antenna and under the module (no vias) are rule areas on the board (the USB shell and its
-feet have no board under them: the outline has a notch there), the outline becomes a
-wall in the DSN, and the widths are net classes (setup_design_rules, export_dsn, RULES).
+All constraints are rules, and Freerouting and grid_router place the tracks (one exception in the
+saved tracks, see below): the areas around the case holes and the antenna, under the module (no
+vias) and under its bare charge current pads (no copper on that side) are rule areas on the board
+(the USB shell and its feet have no board under them: the outline has a notch there), the outline
+becomes a wall in the DSN, and the widths are net classes (setup_design_rules, export_dsn, RULES).
 
 The passing tracks are saved in roba_supermini.tracks.csv with a fingerprint of the DSN.
 While placement, nets and rules stay the same they are used again, so that a build gives
 the same board every time (Freerouting stops by time and may not). After any change of them
 they are tried once: if the DRC finds nothing at all they stay, otherwise Freerouting starts
 by itself; --reroute forces it.
+
+The exception: for the keepouts under the module's charge current pads, Freerouting left nets open
+(net orders 2 and 0 tried), so the saved tracks of before were changed: /SCLK on B led around the
+keepout by hand, one corner of /COL2 on F moved by 0.01 mm, the rest routed again by repair().
+--reroute throws that away.
 
 The flow follows the electrical team's boards (27pro-denso/hardware); functions
 taken from there name their source.

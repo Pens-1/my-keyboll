@@ -5,11 +5,13 @@ marbastlib の Choc V2 ソケット（reference/marbastlib）、SuperMini の 26
 （reference/supermini）と下に書いたピンの表、USB Type-C の規格、KiCad 付属の MSK12C02 と
 JST PH の足型、回路図のネットリスト、下に書いた部品の寸法。
   1. キー: 中心（右 = 旧右基板、左 = 旧左基板の 20 キー）、向き、行と列
-  2. ソケット: 穴とパッドが、ソケット側から見て marbastlib の足型に合うか
+  2. ソケット: 穴とパッドが、ソケット側から見て marbastlib の足型に合うか。ソケットの端子がパッド 1 に全部載るか
+     （SW1 の F 面だけは、U1 から離すためにパッドの外側の端が SW1_TRIM 短い）
   3. ダイオード: 両面とも パッド 1 = カソード = ROW、印の向き
   4. 電池: 両面とも、挿し口を同じ向きに見たとき ＋ が旧基板と同じ側か。電源スイッチのパッド・端子・レバー
   5. マイコン: 両手とも部品面が上で、基板にじかに付ける。各面のパッドが番号・位置・ネットともモジュールの穴に合うか、
-     穴の輪を受けて外へ出ているか、モジュールの下にむき出しの銅とビアがないか、全面が基板に載るか、
+     穴の輪を受けて外へ出ているか、ほかの部品のパッドから U1_OTHERS 以上離れているか、モジュールの下にむき出しの銅とビアがないか、
+     モジュールの裏の充電電流用パッド（R7）の下に、その面の銅が塗膜の下も含めて何もないか、全面が基板に載るか、
      USB のプラグが奥まで入るか、USB の殻と足の下に基板がない（切り欠き）か、キャップ・RSW1・C1・J2 に当たらないか。J2 のケーブルの出口
   6. センサ・コンデンサ・リセット・アンテナ・線幅・文字・長穴
   7. 部品どうしの当たり: 左右それぞれ、上の面と下の面で、一番せまいすき間
@@ -64,6 +66,15 @@ SM_RIGHT = [("26", "BATIN"), ("24", "BATIN"), ("23", "GND"), ("22", "RST"), ("21
 SM_COLUMNS, SM_RING, SM_LONG_EDGE = 15.24, 1.6, 1.28
 SM_PCB, SM_USB, SM_END, SM_HALF = 4.03, 4.55, 1.05, 9.02
 PAD_OUT, PAD_GAP = (0.5, 1.0), 0.5       # パッドがモジュールの長い辺から外へ出る長さ、U1 のパッドどうしの間
+U1_OTHERS = 0.4                          # U1 のパッドから、ほかの部品のパッドまで（手はんだのブリッジが届かないように）
+# ソケットの端子（marbastlib の F.Fab の外形。参照の足型の座標、mm）: パッド 1 の側。SW1 の F 面のパッド 1 だけは幅が SW1_TRIM 狭い
+TERMINAL_1 = (7.25, 2.775, 9.104, 4.725)
+CHOC_PAD_W, SW1_TRIM = 2.65, 0.3
+# モジュールの裏のむき出しのパッド R7.1（充電 IC の PROG）と R7.2。部品面が上・USB が上で、x は中心線から右が +、y は 25・26 番の段から
+# （github.com/sasodoma/nRF52840-ProMicro の promicro.kicad_pcb を読んだ値。x 方向 0.95・y 方向 0.8 mm）
+CHARGE_PADS = (("R7.1", 4.19, 8.95), ("R7.2", 4.19, 10.60))
+CHARGE_PAD_W, CHARGE_PAD_H = 0.95, 0.8
+CHARGE_ROOM = 0.35                       # パッドから銅まで（モジュールの置きずれ 0.15 込み）
 CAP_ROOM = 0.8                           # モジュールの端から SW16 のキャップまで
 J2_ROOM, CABLE = 0.5, 8.0                # J2 からモジュールの外形まで、J2 の口の前の空き
 # ケーブルのプラグの樹脂: 幅 12.35 以下 × 厚さ 6.5 以下。金属の先から樹脂まで 6.65 ± 0.10、受け口の奥行きは参考値 6.20
@@ -286,7 +297,7 @@ def supermini(b, part, keys, N, board):
                      for p, q in pads for o in b.GetPads()
                      if o.GetParentFootprint().GetReference() != "U1" and o.IsOnLayer(up) and o.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH
                      and (o.GetPosition() - p.GetPosition()).EuclideanNorm() < pcbnew.FromMM(8))
-        check(close[0] >= PAD_GAP and others[0] >= 0.2, f"{hand}手: U1 のパッドどうし {close[0]:.2f} mm（{close[1]}。{PAD_GAP} 以上）、ほかの部品のパッドまで {others[0]:.2f} mm（{others[1]}。0.2 以上）")
+        check(close[0] >= PAD_GAP and others[0] >= U1_OTHERS, f"{hand}手: U1 のパッドどうし {close[0]:.2f} mm（{close[1]}。{PAD_GAP} 以上）、ほかの部品のパッドまで {others[0]:.2f} mm（{others[1]}。{U1_OTHERS} 以上）")
         edges = [(edge_gap(board, p), p.GetNumber()) for p, _ in pads]
         near_notch = min(e for e in edges if e[1] in NOTCH_PADS)
         elsewhere = min(e for e in edges if e[1] not in NOTCH_PADS)
@@ -311,6 +322,7 @@ def supermini(b, part, keys, N, board):
                     if gap(box(mm(c.GetLeft()), mm(c.GetTop()), mm(c.GetRight()), mm(c.GetBottom())), body[hand]) < MIN_GAP:
                         bare.append("塗膜の窓")
         report(sorted(set(bare)), f"{hand}手: モジュールの下（まわり {MIN_GAP} mm も）に、U1 のパッド以外のむき出しの銅なし")
+    charge_pads(b, places)
     vias = [t for t in b.GetTracks() if t.GetClass() == "PCB_VIA"]
     windows = [(p, layer) for p in b.GetPads() for layer, mask in ((F, pcbnew.F_Mask), (B, pcbnew.B_Mask)) if p.IsOnLayer(mask) and p.IsOnLayer(layer)]
     bare = [("塗膜なし", v.GetNetname()) for v in vias if not (v.IsTented(pcbnew.F_Mask) and v.IsTented(pcbnew.B_Mask))]
@@ -398,6 +410,25 @@ def supermini(b, part, keys, N, board):
     check(min(vcc.values()) <= 5.0, f"C1 の VCC から 21 番のパッドまで 右手 {vcc['右']:.1f}・左手 {vcc['左']:.1f} mm（近い方が 5 以下）")
     marks(b, u1, places)
     battery_socket(b, part, body, places, board)
+
+
+def charge_pads(b, places):
+    """モジュールの裏の充電電流用パッドの下（+ CHARGE_ROOM）に、その面の線・ビア・ベタ・パッドがないこと。
+    塗膜が傷ついて PROG が GND につながると、充電電流が増えすぎる"""
+    zones = [z for z in b.Zones() if not z.GetIsRuleArea()]
+    for view, face in ((View("右"), F), (View("左"), B)):
+        x0, y1 = places[view.hand]
+        for name, x, y in CHARGE_PADS:
+            cx, cy = x0 + view.sx * x, y1 - 2.54 + y
+            w, h = CHARGE_PAD_W / 2 + CHARGE_ROOM, CHARGE_PAD_H / 2 + CHARGE_ROOM
+            area = pcbnew.SHAPE_RECT(pcbnew.VECTOR2I(pcbnew.FromMM(cx - w), pcbnew.FromMM(cy - h)),
+                                     pcbnew.FromMM(2 * w), pcbnew.FromMM(2 * h))
+            found = [f"{'ビア' if t.GetClass() == 'PCB_VIA' else '線'} {t.GetNetname()}" for t in b.GetTracks()
+                     if t.IsOnLayer(face) and t.GetEffectiveShape(face).Collide(area, 0)]
+            found += [f"ベタ {z.GetNetname()}" for z in zones if z.IsOnLayer(face) and z.GetFilledPolysList(face).Collide(area, 0)]
+            found += [f"パッド {p.GetParentFootprint().GetReference()}.{p.GetNumber()}" for p in b.GetPads()
+                      if p.IsOnLayer(face) and p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH and p.GetEffectiveShape(face).Collide(area, 0)]
+            report(sorted(set(found)), f"{view.hand}手: モジュールの裏の {name} の下（まわり {CHARGE_ROOM} mm も）に、{b.GetLayerName(face)[0]} 面の銅なし")
 
 
 def polygon_box(g):
@@ -909,6 +940,21 @@ def main():
             if on.get("1") != N[(ref, "1")][0] or on.get("2") != N[(ref, "2")][0] or \
                     not on["1"].startswith("/COL") or on["2"] != nets_of(part["D" + ref[2:]])["2"]:
                 bad_net.append((ref, on))
+        x1, y1_, x2, y2 = TERMINAL_1
+        short, outer = [], {}
+        for fp in keys:
+            ref = fp.GetReference()
+            mine = [p for p in fp.Pads() if p.GetNumber() == "1" and p.IsOnLayer(view.lower)]
+            corners = [spot(view, fp, x, y) for x in (x1, x2) for y in (y1_, y2)]
+            if len(mine) != 1 or not all(mine[0].GetEffectiveShape(view.lower).Collide(c, 0) for c in corners):
+                short.append(ref)
+                continue
+            size = mine[0].GetSize()
+            want_w = CHOC_PAD_W - (SW1_TRIM if ref == "SW1" and view.lower == F else 0)
+            if abs(mm(size.x) - want_w) > 0.001 or abs(mm(size.y) - 2.6) > 0.001:
+                outer[ref] = (round(mm(size.x), 3), round(mm(size.y), 3))
+        report(short, f"{view.hand}手: ソケットの端子（パッド 1 の側、中心から {x2} mm まで）がパッドに全部載る")
+        report(sorted(outer.items()), f"{view.hand}手: パッド 1 は {CHOC_PAD_W} × 2.6 mm" + (f"、SW1 だけ {CHOC_PAD_W - SW1_TRIM:.2f} × 2.6" if view.lower == F else ""))
         report(bad_pad, f"{view.hand}手: 参照のパッドを同じ番号で覆う（一番少ない所で {100 * least:.0f} %、85 % 以上）")
         report(bad_hole, f"{view.hand}手: 参照の穴（中央 5.0、端子 3.0 × 2、3 本目の足 MP 1.6）と Choc の端子の位置が全部開いている")
         report(bad_net, f"{view.hand}手: パッド 1 = COL、パッド 2 = ダイオードのアノード")

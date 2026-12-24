@@ -16,10 +16,13 @@ Usage:
 
 Right hand: F side up. Left hand: the same PCB flipped, B side up. "Upper" is the
 side with the key switches, "lower" the side with the sockets.
-  SW1-20  sockets on the lower side: holes and pads for both orientations
+  SW1-20  sockets on the lower side: holes and pads for both orientations. Pad 1 of SW1 on F is
+          shorter towards U1 (SW1_PAD1_TRIM)
   D1-20   on the lower side: pads on both sides, joined by vias
   U1      on the upper side, parts up on both hands, soldered flat on the PCB without headers:
-          its own set of SMD pads on each side, the one on B mirrored in x
+          its own set of SMD pads on each side, the one on B mirrored in x. Under the two bare
+          charge current pads of the module no copper on that side (CHARGE_PADS_*,
+          the pour further away: CHARGE_POUR_*)
   J2      on the lower side: pads on both sides, + and - swapped in x
   SW21    on the lower side: pads on both sides, lever over the same board edge
   RSW1    through-hole, can be fitted from either side
@@ -89,6 +92,20 @@ SM_BOTTOM = -SM_PIN1_Y + SM_PIN12_TO_PCB
 # module's centre line (x) and from y0, the row of pads 25 and 26 (y, towards the module):
 #   shell: x +-4.47, y0-2.01 to y0+4.49;  solder of the feet: x 4.94 to 6.14, to y0+5.08 at most.
 SM_Y0 = SM_PIN1_Y - SM_PIN_PITCH
+# Two bare pads on the module's underside (R7 of its board, one of them is the PROG pin of the
+# charger): a scratch in the solder mask under them must not connect PROG to GND, or the battery
+# is charged with too much current. From an enthusiasts' reverse engineering of the module
+# (promicro.kicad_pcb of github.com/sasodoma/nRF52840-ProMicro; not the maker's data), seen with
+# parts up and USB up, x from the centre line, y from y0 = SM_Y0 (the row of pads 25 and 26):
+# pads 0.95 (x) x 0.8 (y) mm at (+4.19, y0+8.95) and (+4.19, y0+10.60). Measured on photos of
+# the module, they are 0.2 to 0.4 mm further from the USB end and a little nearer the centre
+# line. On the side of the module, no tracks or vias in CHARGE_PADS_* (the two pads with 0.4 mm
+# around them or a little more) and no pour in CHARGE_POUR_*, which is larger by that offset;
+# the other layer is free. The area for tracks cannot grow: /BATIN and /SCLK pass just outside.
+CHARGE_PADS_X = (3.31, 5.07)
+CHARGE_PADS_Y = (8.075, 11.475)
+CHARGE_POUR_X = (3.05, 5.07)
+CHARGE_POUR_Y = (8.075, 11.8)
 MODULE_TO_CAP = 1.02          # from the module's end to the keycap of SW16 below it
 # SMD pads under the holes of the module (1.0 mm, ring about 1.6 mm): solder flows through the
 # hole onto the pad, and the pad sticks out beside the module for the iron. PAD_WIDTH leaves
@@ -257,28 +274,35 @@ def add_text(fp, text, x, y, layers=(pcbnew.F_SilkS, pcbnew.B_SilkS), size=1.0, 
 # Pad 2 of SW21 is 0.2 mm shorter at its outer end than KiCad's MSK12C02 pad (1.1 of 1.3 mm
 # left): the hole of the third Choc V2 leg of SW17 would be 0.10 mm from it, 0.25 are needed.
 PAD2_TRIM = 0.2
+# Pad 1 of SW1 on F is 0.3 mm shorter at its end towards U1 (2.35 instead of 2.65 mm): else it
+# is 0.27 mm from pads 19 and 20 of U1, and a solder bridge there while soldering U1 by hand (the
+# right hand does not use this pad) shorts a row to a column. The socket's terminal of the left
+# hand still ends on the pad. Only SW1 has this footprint (gen_schematic_roba.py).
+SW1_PAD1_TRIM = 0.3
 
 
 # ── Footprints (origin = part centre, coordinates as seen from F) ──
-def switch_footprint():
+def switch_footprint(name="SW_Choc_reversible", trim=0.0):
     """Reversible Kailh Choc hot-swap socket (CPG135001S30) for Choc V1 and V2.
 
     Geometry from marbastlib, SW_choc_v2_HS_CPG135001S30_1u. B carries the socket of the
     right hand, F the same mirrored in x (left hand). Pad 1 = column, pad 2 = diode, on
-    both sides. The holes are not plated, because each one also serves the other hand.
+    both sides. trim shortens pad 1 on F at its outer end, towards -x (SW1, see
+    SW1_PAD1_TRIM). The holes are not plated, because each one also serves the other hand.
     Holes at +-5.5: side posts of Choc V1. Holes of 1.6 mm at (+-5.0, +5.15): the third
     (locating) leg of Choc V2 (marbastlib's MP pad at (-5.0, -5.15) as seen from the socket;
     Kailh CPG135301D03: hole 1.60, 5.00 and 5.15 from the centre). One of the two serves each
     hand, the other is a spare hole.
     """
-    fp = new_footprint("SW_Choc_reversible", smd=True)
+    fp = new_footprint(name, smd=True)
     add_npth(fp, 0, 0, 5.0)
     add_npth(fp, 0, -5.95, 3.0)
     for s, layers in ((1, BACK), (-1, FRONT)):
         add_npth(fp, s * 5.0, -3.75, 3.0)
         add_npth(fp, s * 5.5, 0, 1.9)
         add_npth(fp, s * 5.0, 5.15, 1.6)
-        add_smd(fp, "1", s * 8.245, -3.75, 2.65, 2.6, layers)
+        cut = trim if layers == FRONT else 0.0
+        add_smd(fp, "1", s * 8.245 + cut / 2, -3.75, 2.65 - cut, 2.6, layers)
         # corner cut off towards the other orientation's hole
         add_smd(fp, "2", -s * 3.245, -5.95, 2.65, 2.6, layers,
                 (1.25, CHAMFER_BOTTOM_LEFT if s > 0 else CHAMFER_BOTTOM_RIGHT))
@@ -502,6 +526,7 @@ def old_footprint(name):
 
 FOOTPRINTS = {fp_name: factory for fp_name, factory in (
     ("SW_Choc_reversible", switch_footprint),
+    ("SW_Choc_reversible_SW1", lambda: switch_footprint("SW_Choc_reversible_SW1", SW1_PAD1_TRIM)),
     ("D_SOD-123_reversible", diode_footprint),
     ("SuperMini_nRF52840_SMD_reversible", supermini_footprint),
     ("JST_S2B-PH-SM4-TB_reversible", battery_footprint),
@@ -634,6 +659,19 @@ def add_antenna_keepout(board, x, y):
                                     ((B,), True, rect(inner, below, 11.5, bar)),
                                     ((B,), True, rect(left, below, -inner, end))):
         add_keepout(board, "antenna", place(area, x, y, 0), no_tracks, layers=layers)
+
+
+def add_charge_pad_keepouts(board, x, y):
+    """No copper under the module's bare charge current pads (x, y = module centre), on the layer
+    the module lies on: F on the right hand, B on the left, where +x of the module is -x here.
+    Two rule areas a side: no tracks, vias or pour, and a larger one without pour alone."""
+    F, B = route_pcb.COPPER
+    for layer, s in ((F, 1), (B, -1)):
+        for name, (x1, x2), (y1, y2), no_tracks in (
+                ("module charge pads", CHARGE_PADS_X, CHARGE_PADS_Y, True),
+                ("module charge pads pour", CHARGE_POUR_X, CHARGE_POUR_Y, False)):
+            area = rect(min(s * x1, s * x2), SM_Y0 + y1, max(s * x1, s * x2), SM_Y0 + y2)
+            add_keepout(board, name, place(area, x, y, 0), no_tracks, layers=(layer,))
 
 
 def add_keepout(board, name, area, no_tracks=True, no_pour=True, layers=route_pcb.COPPER):
@@ -1248,6 +1286,7 @@ def generate_pcb(mode):
     add_antenna_keepout(board, ux, uy)
     # The module lies on the PCB, and its underside has bare pads: no vias there
     add_keepout(board, "module", u1_area, no_tracks=False, no_pour=False)
+    add_charge_pad_keepouts(board, ux, uy)
     fixed.append(put("RSW1", *RESET[0]))
     reset_area = place(RESET[1], *RESET[0])
     if any(separation(reset_area, c) < GAP for c in caps):

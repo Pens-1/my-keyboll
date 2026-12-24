@@ -684,7 +684,7 @@
       (effects (font (size 1.27 1.27))))
     (property "Value" "SW_Push" (at 50.8000 32.4800 0)
       (effects (font (size 1.27 1.27))))
-    (property "Footprint" "roba:SW_Choc_reversible" (at 50.8000 30.4800 0)
+    (property "Footprint" "roba:SW_Choc_reversible_SW1" (at 50.8000 30.4800 0)
       (effects (font (size 1.27 1.27)) (hide yes)))
   )
   (symbol (lib_id "roba:D_1N4148") (at 66.0400 30.4800 0) (unit 1)

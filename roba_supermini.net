@@ -1,7 +1,7 @@
 (export (version "E")
   (design
     (source "roba_supermini.kicad_sch")
-    (date "2026-12-24T21:37:21+0900")
+    (date "2026-12-25T08:34:28+0900")
     (tool "Eeschema 9.0.8-9.0.8~ubuntu24.04.1")
     (sheet (number "1") (name "/") (tstamps "/")
       (title_block
@@ -361,9 +361,9 @@
       (tstamps "e692598e-5876-5e3d-b129-f5d43b5b7605"))
     (comp (ref "SW1")
       (value "SW_Push")
-      (footprint "roba:SW_Choc_reversible")
+      (footprint "roba:SW_Choc_reversible_SW1")
       (fields
-        (field (name "Footprint") "roba:SW_Choc_reversible")
+        (field (name "Footprint") "roba:SW_Choc_reversible_SW1")
         (field (name "Datasheet"))
         (field (name "Description")))
       (libsource (lib "roba") (part "SW_Push") (description ""))

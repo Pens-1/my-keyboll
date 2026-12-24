@@ -160,6 +160,7 @@ def power_sym(x, y, value, pwr_id, rot=0):
 FOOTPRINTS = {"U1": "SuperMini_nRF52840_SMD_reversible", "J1": "pmw3610_connector",
               "J2": "JST_S2B-PH-SM4-TB_reversible", "SW21": "MSK-12C02_reversible",
               "RSW1": "SW_PUSH_6x3.5mm_reversible", "C1": "C_0603_back", "C2": "C_0603_back",
+              "SW1": "SW_Choc_reversible_SW1",      # pad 1 on F shorter, towards U1
               "Q1": "SOT-23_back", "R1": "R_0603_back", "JP1": "SolderJumper_back"}
 
 
