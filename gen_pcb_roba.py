@@ -32,8 +32,8 @@ side with the key switches, "lower" the side with the sockets.
 
 Fixed parts : SW1-20 (old key centres), D1-20, SW21, J1 (old position), H1-H6 (old
               positions, moved as little as the pads allow), U1 (MODULE_TO_CAP above the keycap
-              below it; the PCB's top edge is in line with the module's USB end; no copper but GND under
-              the USB shell and its feet, add_shell_keepout), RSW1, Q1, R1,
+              below it; the PCB's top edge is in line with the module's USB end, and the board is
+              cut away under the USB shell and its feet, see NOTCH_*), RSW1, Q1, R1,
               JP1 (between SW17 and the thumb keys, clear of the switch bodies)
 Free parts  : J2, C1, C2 (kept at KEEP while nothing is in the way)
 Run check_reversible.py afterwards for an independent check of both hands.
@@ -82,24 +82,25 @@ SM_PIN1_Y = -SM_PIN_PITCH * 11 / 2.0
 SM_TOP = SM_PIN1_Y - SM_PIN1_TO_PCB          # also the PCB's top edge
 SM_BOTTOM = -SM_PIN1_Y + SM_PIN12_TO_PCB
 # USB-C socket: it sinks 1.6 mm into the module's board, so the bottom of its metal shell (GND)
-# is level with the module's underside and touches our board. The 4 solder feet of the shell
-# show on the underside too. From the drawing 918-418K2024S40000 (LCSC C168688); the feet and
-# the shell's tip agree with the photos in github.com/sasodoma/nRF52840-ProMicro.
-# All from the module's centre line (x) and from the tip of the shell (y, towards the module).
-SM_SHELL_HALF = 4.47          # half width of the shell
-SM_SHELL_LONG = 6.5           # length of the shell from its tip
-SM_SHELL_TIP = 2.01           # tip beyond the first row of holes (pads 25 and 26), outwards
-SM_FOOT_X = 5.54              # centre of the feet from the centre line
-SM_FOOT_Y = (2.09, 6.09)      # centres of the feet, from the tip
-SM_FOOT_W = 1.2               # width of the solder on the underside
-SM_FOOT_LONG = (2.4, 2.0)     # length of that solder
-SM_SHELL_MARGIN, SM_FOOT_MARGIN = 0.3, 0.2
+# is level with the module's underside, and the 4 solder feet of the shell show on the underside
+# too. How far they stick out and how thick the board is cannot be measured, so there is no PCB
+# under them: see NOTCH_*. The shell and feet (drawing 918-418K2024S40000, LCSC C168688; the feet
+# and the shell's tip agree with the photos in github.com/sasodoma/nRF52840-ProMicro), from the
+# module's centre line (x) and from y0, the row of pads 25 and 26 (y, towards the module):
+#   shell: x +-4.47, y0-2.01 to y0+4.49;  solder of the feet: x 4.94 to 6.14, to y0+5.08 at most.
+SM_Y0 = SM_PIN1_Y - SM_PIN_PITCH
 MODULE_TO_CAP = 1.02          # from the module's end to the keycap of SW16 below it
 # SMD pads under the holes of the module (1.0 mm, ring about 1.6 mm): solder flows through the
 # hole onto the pad, and the pad sticks out beside the module for the iron. PAD_WIDTH leaves
 # room for one 0.4 mm track between two pads.
 PAD_WIDTH = 1.7
 PAD_INSIDE = 1.0              # from the hole's centre towards the middle of the module
+# The three rows beside the notch (pads 25/26, 1/24, 2/23) stop earlier: the hole (1.0 mm) stays
+# inside the pad with 0.15 mm to spare, and the notch's wall is 0.47 mm from the pad.
+PAD_INSIDE_NOTCH = 0.65
+NOTCH_ROWS = 3
+NOTCH_PADS = ("25", "1", "2", "26", "24", "23")
+NOTCH_PAD_EDGE = 0.45         # copper to the board's edge for these six pads (EDGE_CLEARANCE elsewhere)
 PAD_OUTSIDE = 0.8             # beyond the module's long edge
 # In the column on the right (seen from F) the pads of rows 2 to 6, counted without the B pads,
 # stop earlier, with their outer corners cut: RSW1 pin 1 is beside rows 2 and 3, pad 1 of SW1
@@ -116,10 +117,18 @@ SWITCH_BODY = 15.0            # Choc V2 housing with its rim; 13.9 mm at the PCB
 
 # ── Outline: straight edges between corners, clockwise from the top left ──
 # y = None is the top edge, in line with the module's USB end: the shell and the cable's plug
-# stay beyond the PCB. Edges are straight lines; the top runs level over U1 and RSW1 and then
+# stay beyond the PCB. The notch is cut into it at U1 (outline_corners). A corner can have its
+# own radius as a third number. Edges are straight lines; the top runs level over U1 and RSW1 and then
 # slopes down over the keys, and the lower corners are cut by 45 degree lines of about 4 mm
 # instead of right angles. Nearly straight corners (see rounded_outline) stay sharp.
 CORNER_R = 2.0
+# The notch under the USB-C shell and its feet (x from U1's centre line, y from the row of pads
+# 25 and 26): wider than the feet's solder by 0.36 mm to the wall (the solder reaches x 6.14),
+# down to NOTCH_DEPTH below that row (the solder ends at 5.08). The two corners at the bottom
+# are rounded with a router bit's radius, the two at the top edge a little.
+NOTCH_HALF = 6.5
+NOTCH_DEPTH = 5.95
+NOTCH_R_INSIDE, NOTCH_R_OUTSIDE = 1.0, 0.5
 # The slide switch SW21 sits at this x (its lever sticks out of the board's edge by a set
 # amount), so the edge stays at this x beside it, between the corners JOIN_Y and (SW21_EDGE_X, 129.3).
 SW21_EDGE_X = 99.871
@@ -298,6 +307,12 @@ def diode_footprint():
     return fp
 
 
+# Silkscreen below the notch, from the PCB's top edge (SM_TOP): the tips of the arrows, the five
+# lines of text. The notch ends at SM_TOP + (NOTCH_DEPTH + SM_Y0 - SM_TOP) = 7.44.
+ARROW_Y = 8.0
+TEXT_Y = 11.4
+
+
 def supermini_footprint():
     """SuperMini nRF52840, parts up, flat on the PCB: 2 x 13 holes, 2.54 mm pitch, 15.24 mm rows.
 
@@ -315,8 +330,9 @@ def supermini_footprint():
             for row, number in enumerate(numbers):
                 short = side > 0 and row in SHORT_ROWS
                 outside = SM_ROW_TO_PCB + (PAD_OUTSIDE_SHORT if short else PAD_OUTSIDE)
-                add_smd(fp, number, side * (column + (outside - PAD_INSIDE) / 2), SM_PIN1_Y + (row - 1) * SM_PIN_PITCH,
-                        PAD_INSIDE + outside, PAD_WIDTH, (layers[0], layers[2]),
+                inside = PAD_INSIDE_NOTCH if row < NOTCH_ROWS else PAD_INSIDE
+                add_smd(fp, number, side * (column + (outside - inside) / 2), SM_PIN1_Y + (row - 1) * SM_PIN_PITCH,
+                        inside + outside, PAD_WIDTH, (layers[0], layers[2]),
                         (PAD_CHAMFER, CHAMFER_TOP_RIGHT | CHAMFER_BOTTOM_RIGHT) if short else None)
     w = SM_WIDTH / 2
     gap = SM_PIN_PITCH / 2                                    # the outline shows between the pads
@@ -329,21 +345,22 @@ def supermini_footprint():
                 y = SM_PIN1_Y + (row - 1) * SM_PIN_PITCH + gap
                 add_line(fp, silk, x, y - dash, x, y + dash)
         add_line(fp, silk, -w, SM_BOTTOM, w, SM_BOTTOM)
-        for x in (-4.2, 4.2):                                 # arrows to the USB end
+        for x in (-4.2, 4.2):                                 # arrows to the USB end, below the notch
             for side in (-0.8, 0.8):
-                add_line(fp, silk, x, SM_TOP + 1.6, x + side, SM_TOP + 2.6)
-            add_line(fp, silk, x - 0.8, SM_TOP + 2.6, x + 0.8, SM_TOP + 2.6)
-        # Pin 1: a triangle beside the module that points at the pad, and a "1" at its inner end
+                add_line(fp, silk, x, SM_TOP + ARROW_Y, x + side, SM_TOP + ARROW_Y + 1.0)
+            add_line(fp, silk, x - 0.8, SM_TOP + ARROW_Y + 1.0, x + 0.8, SM_TOP + ARROW_Y + 1.0)
+        # Pin 1: a triangle beside the module that points at the pad, and a "1" outside it
         tip = -s * (column + SM_ROW_TO_PCB + PAD_OUTSIDE + 0.35)
         for a, b in (((tip, 0), (tip - s * 0.8, 0.5)), ((tip, 0), (tip - s * 0.8, -0.5)),
                      ((tip - s * 0.8, 0.5), (tip - s * 0.8, -0.5))):
             add_line(fp, silk, a[0], SM_PIN1_Y + a[1], b[0], SM_PIN1_Y + b[1])
-        add_text(fp, "1", -s * 5.7, SM_PIN1_Y, (silk,))
+        # raised towards the USB end: level with the pad, it touches "RESET" on B
+        add_text(fp, "1", tip - s * 1.6, SM_PIN1_Y - 0.6, (silk,))
         # To be read before the module covers it
         for k, line in enumerate(("RIGHT HAND" if s > 0 else "LEFT HAND", "PARTS UP", "SOLDER FLAT", "ON THE PCB",
                                   "NO HEADERS")):
-            add_text(fp, line, 0, SM_TOP + 5.0 + 1.7 * k, (silk,))
-    add_text(fp, "USB END", 0, SM_TOP + 2.15)
+            add_text(fp, line, 0, SM_TOP + TEXT_Y + 1.7 * k, (silk,))
+    add_text(fp, "USB END", 0, SM_TOP + ARROW_Y + 0.55)
     add_text(fp, "ANTENNA", 0, SM_BOTTOM - 1.5)
     return fp
 
@@ -536,9 +553,15 @@ def read_old_board():
 
 
 # ── Outline ──
-def outline_corners(uy):
-    """OUTLINE with the height of U1's centre filled in."""
-    return [(x, round(uy + SM_TOP, 3) if y is None else y) for x, y in OUTLINE]
+def outline_corners(ux, uy):
+    """OUTLINE with the height of U1's centre filled in, and the notch under its USB-C socket
+    cut into the top edge (U1's centre at ux, uy). Corners are (x, y) or (x, y, radius)."""
+    top = round(uy + SM_TOP, 3)
+    bottom = round(uy + SM_Y0 + NOTCH_DEPTH, 3)
+    left, right = round(ux - NOTCH_HALF, 3), round(ux + NOTCH_HALF, 3)
+    pts = [(c[0], top if c[1] is None else c[1], *c[2:]) for c in OUTLINE]
+    return pts[:1] + [(left, top, NOTCH_R_OUTSIDE), (left, bottom, NOTCH_R_INSIDE),
+                      (right, bottom, NOTCH_R_INSIDE), (right, top, NOTCH_R_OUTSIDE)] + pts[1:]
 
 
 def rounded_outline(pts):
@@ -547,12 +570,13 @@ def rounded_outline(pts):
     corners = []
     for i, p in enumerate(pts):
         a, b = pts[i - 1], pts[(i + 1) % n]
-        u = [((q[0] - p[0]) / math.dist(q, p), (q[1] - p[1]) / math.dist(q, p)) for q in (a, b)]
+        radius = p[2] if len(p) > 2 else CORNER_R
+        u = [((q[0] - p[0]) / math.dist(q[:2], p[:2]), (q[1] - p[1]) / math.dist(q[:2], p[:2])) for q in (a, b)]
         half = math.acos(u[0][0] * u[1][0] + u[0][1] * u[1][1]) / 2
         if half > math.radians(85):              # nearly straight: no arc
-            corners.append([p])
+            corners.append([p[:2]])
             continue
-        r = min(CORNER_R, 0.45 * math.tan(half) * min(math.dist(p, a), math.dist(p, b)))
+        r = min(radius, 0.45 * math.tan(half) * min(math.dist(p[:2], a[:2]), math.dist(p[:2], b[:2])))
         cut = r / math.tan(half)
         bisector = (u[0][0] + u[1][0], u[0][1] + u[1][1])
         k = (r / math.sin(half) - r) / math.hypot(*bisector)
@@ -610,22 +634,6 @@ def add_antenna_keepout(board, x, y):
                                     ((B,), True, rect(inner, below, 11.5, bar)),
                                     ((B,), True, rect(left, below, -inner, end))):
         add_keepout(board, "antenna", place(area, x, y, 0), no_tracks, layers=layers)
-
-
-def add_shell_keepout(board, x, y):
-    """No track, via or other net's copper under the USB-C shell and its four feet (x, y = module
-    centre), on both layers and the same on both, so the turned-over board is the same. The GND
-    pour may stay: the shell is GND too. Over the board's top edge it does not matter."""
-    tip = SM_PIN1_Y - SM_PIN_PITCH - SM_SHELL_TIP
-    m = SM_SHELL_MARGIN
-    areas = [rect(-SM_SHELL_HALF - m, tip - m, SM_SHELL_HALF + m, tip + SM_SHELL_LONG + m)]
-    for side in (-1, 1):
-        for fy, length in zip(SM_FOOT_Y, SM_FOOT_LONG):
-            c, f = side * SM_FOOT_X, SM_FOOT_MARGIN
-            areas.append(rect(c - SM_FOOT_W / 2 - f, tip + fy - length / 2 - f,
-                              c + SM_FOOT_W / 2 + f, tip + fy + length / 2 + f))
-    for area in areas:
-        add_keepout(board, "usb shell", place(area, x, y, 0), no_tracks=True, no_pour=False)
 
 
 def add_keepout(board, name, area, no_tracks=True, no_pour=True, layers=route_pcb.COPPER):
@@ -1238,7 +1246,6 @@ def generate_pcb(mode):
         raise SystemExit("U1 collides with a keycap")
     print(f"  U1 at ({ux}, {uy}), top edge of the board at y={uy + SM_TOP:.3f}")
     add_antenna_keepout(board, ux, uy)
-    add_shell_keepout(board, ux, uy)
     # The module lies on the PCB, and its underside has bare pads: no vias there
     add_keepout(board, "module", u1_area, no_tracks=False, no_pour=False)
     fixed.append(put("RSW1", *RESET[0]))
@@ -1246,7 +1253,7 @@ def generate_pcb(mode):
     if any(separation(reset_area, c) < GAP for c in caps):
         raise SystemExit("RSW1 collides with a keycap")
 
-    edges = rounded_outline(outline_corners(uy))
+    edges = rounded_outline(outline_corners(ux, uy))
     outline = outline_polygon(edges)
     add_board_outline(board, edges)
     pads, live = [], []
@@ -1256,7 +1263,8 @@ def generate_pcb(mode):
             if pad_nets.get((fp.GetReference(), pad.GetNumber())) in LIVE_NETS:
                 live.append(poly)
             margin = edge_margin(outline, poly)
-            if margin < EDGE_CLEARANCE:
+            beside_notch = fp.GetReference() == "U1" and pad.GetNumber() in NOTCH_PADS
+            if margin < (NOTCH_PAD_EDGE if beside_notch else EDGE_CLEARANCE):
                 raise SystemExit(f"{fp.GetReference()} pad {pad.GetNumber()} is {margin:.2f} mm "
                                  "from the board edge: adjust OUTLINE")
     print("  Case holes:")

@@ -4,6 +4,10 @@
 (rule "thermal_spokes"
   (condition "A.Type == 'Zone'")
   (constraint min_resolved_spokes 1))
+# The six pads of U1 beside the USB notch (25, 1, 2, 26, 24, 23) stop 0.45 mm from the edge.
+(rule "usb_notch_pads"
+  (condition "A.Parent == 'U1' && A.Type == 'Pad' && (A.Pad_Number == '25' || A.Pad_Number == '1' || A.Pad_Number == '2' || A.Pad_Number == '26' || A.Pad_Number == '24' || A.Pad_Number == '23')")
+  (constraint edge_clearance (min 0.45mm)))
 (rule "power_width"
   (condition "A.Type == 'Track' && A.NetClass == 'Power' && A.NetName != 'GND'")
   (constraint track_width (min 0.4mm)))

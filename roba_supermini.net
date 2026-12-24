@@ -1,7 +1,7 @@
 (export (version "E")
   (design
     (source "roba_supermini.kicad_sch")
-    (date "2026-12-24T12:32:24+0900")
+    (date "2026-12-24T21:37:21+0900")
     (tool "Eeschema 9.0.8-9.0.8~ubuntu24.04.1")
     (sheet (number "1") (name "/") (tstamps "/")
       (title_block

@@ -7,7 +7,8 @@ Used by gen_pcb_roba.py; the placement is final before anything here runs.
   stitching vias -> DRC with schematic parity; again with another net order until all passes
 
 All constraints are rules, no track is placed by hand: the areas around the case holes and
-the antenna, the USB shell with its feet (no tracks or vias of any net; the GND pour may stay) and under the module (no vias) are rule areas on the board, the outline becomes a
+the antenna and under the module (no vias) are rule areas on the board (the USB shell and its
+feet have no board under them: the outline has a notch there), the outline becomes a
 wall in the DSN, and the widths are net classes (setup_design_rules, export_dsn, RULES).
 
 The passing tracks are saved in roba_supermini.tracks.csv with a fingerprint of the DSN.
@@ -706,6 +707,10 @@ RULES = """(version 1)
 (rule "thermal_spokes"
   (condition "A.Type == 'Zone'")
   (constraint min_resolved_spokes 1))
+# The six pads of U1 beside the USB notch (25, 1, 2, 26, 24, 23) stop 0.45 mm from the edge.
+(rule "usb_notch_pads"
+  (condition "A.Parent == 'U1' && A.Type == 'Pad' && (A.Pad_Number == '25' || A.Pad_Number == '1' || A.Pad_Number == '2' || A.Pad_Number == '26' || A.Pad_Number == '24' || A.Pad_Number == '23')")
+  (constraint edge_clearance (min 0.45mm)))
 (rule "power_width"
   (condition "A.Type == 'Track' && A.NetClass == 'Power' && A.NetName != 'GND'")
   (constraint track_width (min %gmm)))

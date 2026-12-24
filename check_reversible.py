@@ -10,7 +10,7 @@ JST PH の足型、回路図のネットリスト、下に書いた部品の寸�
   4. 電池: 両面とも、挿し口を同じ向きに見たとき ＋ が旧基板と同じ側か。電源スイッチのパッド・端子・レバー
   5. マイコン: 両手とも部品面が上で、基板にじかに付ける。各面のパッドが番号・位置・ネットともモジュールの穴に合うか、
      穴の輪を受けて外へ出ているか、モジュールの下にむき出しの銅とビアがないか、全面が基板に載るか、
-     USB のプラグが奥まで入るか、USB の殻と足の下に GND 以外の銅がないか、キャップ・RSW1・C1・J2 に当たらないか。J2 のケーブルの出口
+     USB のプラグが奥まで入るか、USB の殻と足の下に基板がない（切り欠き）か、キャップ・RSW1・C1・J2 に当たらないか。J2 のケーブルの出口
   6. センサ・コンデンサ・リセット・アンテナ・線幅・文字・長穴
   7. 部品どうしの当たり: 左右それぞれ、上の面と下の面で、一番せまいすき間
   8. 後付けの MOSFET（Q1・R1・JP1、全部 B 面）: 足型の向き、つなぎ方、
@@ -72,12 +72,20 @@ J2_ROOM, CABLE = 0.5, 8.0                # J2 からモジュールの外形ま�
 PLUG_HALF, PLUG_THICK, PLUG_LONG = 12.35 / 2, 6.5, 35
 SHELL_HIGH = 3.2                         # USB の金属の高さ。モジュールの基板の上に載る
 PAD2_TRIM = 0.2                          # SW21 のパッド 2 の外側の端を短くした分（gen_pcb_roba.py と同じ）
-# USB-C の金属の殻（GND）は底がモジュールの裏と面一で、基板に触れる。殻と足 4 本のはんだも裏に出る。
+# USB-C の金属の殻（GND）は底がモジュールの裏と面一で、殻と足 4 本のはんだも裏に出る。どれだけ出るか、基板の厚さも
+# 測れないので、その真下には基板を置かない（切り欠き）。
 # 図面 918-418K2024S40000（LCSC C168688）、足と殻の先は github.com/sasodoma/nRF52840-ProMicro の写真と一致。
 # 中心線からの x、25・26 番の穴の列から外へ SHELL_TIP の所が殻の先。足の y は先から
 SHELL_HALF, SHELL_LONG, SHELL_TIP = 4.47, 6.5, 2.01
 FOOT_X, FOOT_Y, FOOT_W, FOOT_LONG = 5.54, (2.09, 6.09), 1.2, (2.4, 2.0)
-SHELL_MARGIN, FOOT_MARGIN = 0.3, 0.2
+SHELL_ROOM = 0.33                        # 殻と足から基板まで: 外形公差 0.2 + 置きずれ 0.15 をほぼ見込む
+# 切り欠き（設計値。生成器の定数は使わない）: 中心線から ±NOTCH_HALF、25・26 番の段から NOTCH_DEPTH まで。
+# その横の 6 個のパッド（25・1・2・26・24・23）だけは、内側の端を穴の輪（直径 1.0 + NOTCH_RING_PLAY）まで短くし、
+# 縁から NOTCH_PAD_EDGE まで寄せてよい。
+NOTCH_HALF, NOTCH_DEPTH = 6.5, 5.95
+NOTCH_PADS = ("25", "1", "2", "26", "24", "23")
+NOTCH_RING_PLAY, HOLE_DIA = 0.15, 1.0
+EDGE_ROOM, NOTCH_PAD_EDGE = 0.5, 0.45
 CUT_TOL, PLACE_PLAY = 0.2, 0.15          # 外形の公差（JLCPCB ± 0.2）、モジュールを手で置くときのずれ
 
 
@@ -263,13 +271,14 @@ def supermini(b, part, keys, N, board):
         check(len(wrong) == 26, f"（この確かめが効くことの確認）モジュールを裏返しに置くと {len(wrong)} 個が合わない")
         short, out = [], []
         for n, (p, q, x, y) in found.items():
-            rim = [(x + SM_RING / 2 * math.cos(k * math.pi / 18), y + SM_RING / 2 * math.sin(k * math.pi / 18)) for k in range(36)]
+            ring = HOLE_DIA / 2 + NOTCH_RING_PLAY if n in NOTCH_PADS else SM_RING / 2
+            rim = [(x + ring * math.cos(k * math.pi / 18), y + ring * math.sin(k * math.pi / 18)) for k in range(36)]
             if not all(sits(r, q) for r in rim):
                 short.append(n)
             away = 1 if x > places[hand][0] else -1
             reach = max(away * (qx - x) for qx, _ in q) - SM_LONG_EDGE
             out.append((round(reach, 3), n))
-        report(short + [n for n in module if n not in found], f"{hand}手: 穴の輪（直径 {SM_RING} mm）が全部パッドの中")
+        report(short + [n for n in module if n not in found], f"{hand}手: 穴の輪（直径 {SM_RING} mm）が全部パッドの中。切り欠きの横の 6 個だけ 直径 {HOLE_DIA} の穴 + {NOTCH_RING_PLAY} がパッドの中")
         check(out and min(out)[0] >= PAD_OUT[0] - 0.0005 and max(out)[0] <= PAD_OUT[1] + 0.0005,
               f"{hand}手: パッドがモジュールの長い辺から外へ {min(out)[0] if out else 0:.2f}〜{max(out)[0] if out else 0:.2f} mm（{PAD_OUT[0]}〜{PAD_OUT[1]}）")
         close = min((gap(q, r), f"{p.GetNumber()}/{o.GetNumber()}") for i, (p, q) in enumerate(pads) for o, r in pads[i + 1:])
@@ -278,8 +287,12 @@ def supermini(b, part, keys, N, board):
                      if o.GetParentFootprint().GetReference() != "U1" and o.IsOnLayer(up) and o.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH
                      and (o.GetPosition() - p.GetPosition()).EuclideanNorm() < pcbnew.FromMM(8))
         check(close[0] >= PAD_GAP and others[0] >= 0.2, f"{hand}手: U1 のパッドどうし {close[0]:.2f} mm（{close[1]}。{PAD_GAP} 以上）、ほかの部品のパッドまで {others[0]:.2f} mm（{others[1]}。0.2 以上）")
-        edge = min((edge_gap(board, p), p.GetNumber()) for p, _ in pads)
-        check(edge[0] >= 0.5, f"{hand}手: U1 の銅から基板の縁まで {edge[0]:.2f} mm（{edge[1]}。0.5 以上。JLCPCB の下限 {JLC_EDGE}）")
+        edges = [(edge_gap(board, p), p.GetNumber()) for p, _ in pads]
+        near_notch = min(e for e in edges if e[1] in NOTCH_PADS)
+        elsewhere = min(e for e in edges if e[1] not in NOTCH_PADS)
+        check(near_notch[0] >= NOTCH_PAD_EDGE - 0.0005 and elsewhere[0] >= EDGE_ROOM - 0.0005,
+              f"{hand}手: U1 の銅から基板の縁まで 切り欠きの横の 6 個 {near_notch[0]:.2f} mm（{near_notch[1]}。{NOTCH_PAD_EDGE} 以上）、"
+              f"ほか {elsewhere[0]:.2f} mm（{elsewhere[1]}。{EDGE_ROOM} 以上）。JLCPCB の下限 {JLC_EDGE}")
     (xr, yr), (xl, yl) = places["右"], places["左"]
     check(math.dist((xr, yr), (xl, yl)) < 0.01, f"モジュールの場所が両面で同じ（中心の x {xr:.3f}・1 番ピンの y {yr:.3f}）")
     report([p.GetNumber() for p in u1.Pads() if p.HasHole() or p.IsOnLayer(pcbnew.F_Paste) or p.IsOnLayer(pcbnew.B_Paste)
@@ -321,18 +334,42 @@ def supermini(b, part, keys, N, board):
            if not solid(min(max(x1 + (x2 - x1) * i / 36, x1 + 0.005), x2 - 0.005), min(max(y1 + (y2 - y1) * k / 66, y1 + 0.005), y2 - 0.005))]
     holes = [p.GetParentFootprint().GetReference() for p in b.GetPads() if p.HasHole()
              and gap(circle(mm(p.GetPosition().x), mm(p.GetPosition().y), mm(p.GetDrillSize().x) / 2), body["右"]) < 0]
-    report(off + holes, "モジュールは全部が基板に載る（下に穴も切り欠きもない）")
+    notch = lambda p: abs(p[0] - xr) <= NOTCH_HALF + 0.05 and p[1] <= yr - 2.54 + NOTCH_DEPTH + 0.05
+    report([p for p in off if not notch(p)] + holes,
+           f"モジュールは切り欠き（中心線から ±{NOTCH_HALF}、25・26 番の段から {NOTCH_DEPTH} mm まで）以外は全部が基板に載る（下に穴もない）。切り欠きの中の載らない格子点 {sum(map(notch, off))} 個")
     tip = yr - SM_USB                                       # USB の受け口の先
     top = mm(line.BBox().GetTop())
-    level = [mm(s.A.y) for s in rim if min(s.A.x, s.B.x) < pcbnew.FromMM(xr + SM_HALF) and max(s.A.x, s.B.x) > pcbnew.FromMM(xr - SM_HALF)
-             and max(s.A.y, s.B.y) < pcbnew.FromMM(yr)]
-    check(top - tip >= CUT_TOL and level and max(level) - min(level) < 0.001,
-          f"基板の上の縁はモジュールの幅でまっすぐ。USB の先より {top - tip:.2f} mm 内側（公差 {CUT_TOL} が悪い向きでも外へ出ない）、モジュールの基板の端より {yr - SM_PCB - top:.2f} mm 外")
+    xs = [xr + d for d in (k * 0.25 for k in range(-int(SM_HALF / 0.25) + 1, int(SM_HALF / 0.25))) if abs(d) > NOTCH_HALF + 0.5]
+    level = []
+    for x in xs:                                            # 切り欠きの外（角の R の分 0.5 も除く）で、上から見て最初の基板
+        y = tip - 1.0
+        while not solid(x, y) and y < tip + 3.0:
+            y += 0.01
+        level.append(y)
+    check(top - tip >= CUT_TOL and level and max(level) - min(level) < 0.03,
+          f"基板の上の縁は切り欠きの外ではモジュールの幅でまっすぐ（{len(level)} 点、ばらつき {max(level) - min(level):.3f}）。USB の先より {top - tip:.2f} mm 内側（公差 {CUT_TOL} が悪い向きでも外へ出ない）、モジュールの基板の端より {yr - SM_PCB - top:.2f} mm 外")
     plug = box(xr - PLUG_HALF, tip - PLUG_LONG, xr + PLUG_HALF, tip)
     room = min([gap(plug, [(mm(s.A.x), mm(s.A.y)), (mm(s.B.x), mm(s.B.y)), (mm(s.B.x) + 1e-4, mm(s.B.y) + 1e-4)]) for s in rim])
     into = any(solid(x, y) for x in (xr - PLUG_HALF, xr, xr + PLUG_HALF) for y in (tip, tip - 1, tip - PLUG_LONG))
     check(room >= CUT_TOL + PLACE_PLAY and not into,
           f"ケーブルのプラグの樹脂（幅 {2 * PLUG_HALF:.2f} × 厚さ {PLUG_THICK} mm）を USB の先まで奥へ入れても、基板まで {room:.2f} mm（公差 + ずれ {CUT_TOL + PLACE_PLAY:.2f} 以上）")
+    # 殻と足 4 本の真下に基板がない。実際の外形（角の R も）から、殻と足の形（置きずれ分をまだ足さない）までの距離
+    y0 = yr - 2.54
+    sy = y0 - SHELL_TIP
+    shapes = [("殻", box(xr - SHELL_HALF, sy, xr + SHELL_HALF, sy + SHELL_LONG))]
+    for side, name in ((-1, "左"), (1, "右")):
+        for k, (fy, length) in enumerate(zip(FOOT_Y, FOOT_LONG)):
+            shapes.append((f"{name}足{k + 1}", box(xr + side * FOOT_X - FOOT_W / 2, sy + fy - length / 2,
+                                                   xr + side * FOOT_X + FOOT_W / 2, sy + fy + length / 2)))
+    room = {}
+    for name, shape in shapes:
+        d = min(gap(shape, [(mm(s.A.x), mm(s.A.y)), (mm(s.B.x), mm(s.B.y)), (mm(s.B.x) + 1e-4, mm(s.B.y) + 1e-4)]) for s in rim)
+        x1s, y1s, x2s, y2s = shape[0][0], shape[0][1], shape[2][0], shape[2][1]
+        inside = any(solid(x1s + (x2s - x1s) * i / 20, y1s + (y2s - y1s) * k / 20) for i in range(21) for k in range(21))
+        room[name] = -abs(d) if inside else d
+    worst = min(room, key=room.get)
+    check(room[worst] >= SHELL_ROOM, "USB の殻と足 4 本の真下に基板がない。実際の外形までの余裕 "
+          + "、".join(f"{n} {v:.2f}" for n, v in room.items()) + f" mm（全部 {SHELL_ROOM} 以上 = 外形公差 {CUT_TOL} + 置きずれ {PLACE_PLAY} をほぼ見込む。一番せまいのは {worst}）")
     print("      高さ: モジュールの基板の厚さが 1.0〜1.6 mm のとき、樹脂の下の面はこの基板の上の面より "
           + "〜".join(f"{t + SHELL_HIGH / 2 - PLUG_THICK / 2:+.2f}" for t in (1.0, 1.6)) + " mm。基板の面より下に来るので、上のすき間は高さでは逃げない向きで見ている")
 
@@ -368,6 +405,41 @@ def polygon_box(g):
     return box(mm(c.GetLeft()), mm(c.GetTop()), mm(c.GetRight()), mm(c.GetBottom()))
 
 
+def one_room(b, u1, silk, layer):
+    """U1 の「1」の字の外形から、同じ面のほかのシルクの文字・線（どの部品の物も、基板の物も）とパッドまでの一番せまい所"""
+    def outline(item):
+        q = pcbnew.SHAPE_POLY_SET()
+        if item.GetClass() == "PAD":
+            item.TransformShapeToPolygon(q, layer, 0, 5000, pcbnew.ERROR_OUTSIDE)
+        elif item.GetClass() in ("PCB_TEXT", "PCB_FIELD"):
+            item.TransformTextToPolySet(q, 0, 5000, pcbnew.ERROR_OUTSIDE)
+        else:
+            item.TransformShapeToPolygon(q, silk, 0, 5000, pcbnew.ERROR_OUTSIDE)
+        rings = [q.Outline(i) for i in range(q.OutlineCount())]
+        return q, [pcbnew.SEG(r.CPoint(k), r.CPoint((k + 1) % r.PointCount())) for r in rings for k in range(r.PointCount())]
+    ones = [t for t in u1.GraphicalItems() if t.GetClass() == "PCB_TEXT" and t.GetLayer() == silk and t.GetText() == "1"]
+    if len(ones) != 1:
+        return -1.0, "「1」がない"
+    mine, edges = outline(ones[0])
+    items = [(f.GetReference(), g) for f in b.GetFootprints() for g in [*f.GraphicalItems(), f.Reference(), f.Value()]]
+    items += [("基板", g) for g in b.GetDrawings()]
+    items = [(r, g) for r, g in items if g.GetLayer() == silk and g.m_Uuid != ones[0].m_Uuid
+             and (g.GetClass() not in ("PCB_TEXT", "PCB_FIELD") or g.IsVisible())]
+    items += [(p.GetParentFootprint().GetReference(), p) for p in b.GetPads() if p.IsOnLayer(layer)]
+    best = (99.0, "")
+    for ref, g in items:
+        if (g.GetBoundingBox().GetCenter() - ones[0].GetPosition()).EuclideanNorm() > pcbnew.FromMM(30):
+            continue
+        q, other = outline(g)
+        if any(q.Collide(e.A) for e in edges) or any(mine.Collide(e.A) for e in other):
+            d = 0.0
+        else:
+            d = mm(min(e.Distance(o) for e in edges for o in other))
+        name = f"パッド {g.GetNumber()}" if g.GetClass() == "PAD" else g.GetText() if hasattr(g, "GetText") else "線"
+        best = min(best, (d, f"{ref} の {name}"))
+    return best
+
+
 def marks(b, u1, places):
     """U1 の文字と印: 両面とも同じ付け方。外形線と 1 番ピンの印"""
     for view, face, silk in ((View("右"), F, pcbnew.F_SilkS), (View("左"), B, pcbnew.B_SilkS)):
@@ -377,14 +449,25 @@ def marks(b, u1, places):
         words = {t.GetText(): view.pt(t.GetPosition()) for t in texts}
         need = {"USB END", "PARTS UP", "SOLDER FLAT", "ON THE PCB", "NO HEADERS", "ANTENNA", view.hand == "右" and "RIGHT HAND" or "LEFT HAND"}
         middle = y1 + 5.5 * 2.54
+        notch_end = y1 - 2.54 + NOTCH_DEPTH               # 切り欠きの下の縁
+        lines_y = [words[w][1] for w in need if w in words and w not in ("USB END", "ANTENNA")]
         check(need <= set(words) and "PARTS DOWN" not in words and all(t.IsMirrored() == (face == B) for t in texts)
-              and words["USB END"][1] < y1 < middle < words["ANTENNA"][1],
-              f"{b.GetLayerName(face)[0]} 面の文字: {' / '.join(sorted(need))}。USB の文字は USB の側、ANTENNA は反対の側、その面から読める向き")
+              and notch_end < words["USB END"][1] < min(lines_y) and words["USB END"][1] < middle < words["ANTENNA"][1] and max(lines_y) < words["ANTENNA"][1],
+              f"{b.GetLayerName(face)[0]} 面の文字: {' / '.join(sorted(need))}。USB の文字と 5 行は切り欠きの下（USB END {words['USB END'][1] - notch_end:+.2f} mm）に順に並び、ANTENNA は反対の側、その面から読める向き")
         lines = [(view.pt(g.GetStart()), view.pt(g.GetEnd())) for g in u1.GraphicalItems() if g.GetClass() == "PCB_SHAPE" and g.GetLayer() == silk]
         one = words.get("1", (99, 99))
+        # 矢印（x が中心線から ±4.2 の線）: 先が上（USB の側）で切り欠きの下、USB の文字より上
+        arrow = [k for k in lines if all(abs(abs(x - x0) - 4.2) < 1.0 for x, _ in k)]
+        tips = sorted(min(y for _, y in k) for k in arrow)
+        check(len(arrow) == 6 and tips and notch_end < tips[0] < words["USB END"][1]
+              and all(sum(1 for k in arrow if abs(((k[0][0] + k[1][0]) / 2 - x0) - s_) < 1.0 and min(k[0][1], k[1][1]) == tips[0]) == 2 for s_ in (-4.2, 4.2)),
+              f"{b.GetLayerName(face)[0]} 面の矢印 2 つ: 先が USB の側（上）を向き、先は切り欠きの下 {tips[0] - notch_end if tips else 0:+.2f} mm")
         # 三角: 1 番のパッドの外側（この面から見て左）、横 3 mm・縦 1 mm の中の線
         tri = [k for k in lines if all(-SM_COLUMNS / 2 - SM_LONG_EDGE - 3 < x - x0 < -SM_COLUMNS / 2 - SM_LONG_EDGE and abs(y - y1) < 1 for x, y in k)]
-        check(abs(one[1] - y1) < 0.1 and one[0] < x0 and len(tri) == 3, f"{b.GetLayerName(face)[0]} 面の 1 番ピンの印: 左の列の 2 段目に「1」の文字と三角")
+        left_end = min(x - x0 for k in tri for x, _ in k) if tri else 0
+        check(abs(one[1] - y1) <= 0.75 and one[0] - x0 < left_end and len(tri) == 3, f"{b.GetLayerName(face)[0]} 面の 1 番ピンの印: 左の列の 2 段目に三角、「1」の文字はその外側（三角の端から {left_end - (one[0] - x0):.2f} mm 外）")
+        room, what = one_room(b, u1, silk, face)
+        check(room >= 0.2, f"{b.GetLayerName(face)[0]} 面の「1」の字の外形から、ほかのシルクの文字・線とパッドの窓まで {room:.2f} mm（{what}。0.2 以上）")
         sides = [sum(abs(a[0] - x0 - s * 9.0) < 0.15 and abs(c[0] - x0 - s * 9.0) < 0.15 for a, c in lines) for s in (-1, 1)]
         end = any(abs(a[1] - c[1]) < 0.01 and abs(a[1] - (y1 + 11 * 2.54 + SM_END)) < 0.1 and abs(a[0] - c[0]) > 17.5 for a, c in lines)
         check(min(sides) >= 12 and end, f"{b.GetLayerName(face)[0]} 面のモジュールの外形線: 長い辺（パッドの間 {sides[0]}・{sides[1]} 本）とアンテナ側の端。USB 側の端は基板の縁")
@@ -986,29 +1069,6 @@ def main():
     escape = {p.GetNetname() for p in u1.Pads() if p.GetNumber() in ("10", "11", "12", "15") and p.GetNetname()}
     report(sorted({t.GetNetname() for t in items} - escape) + poured,
            "同じ高さで左は基板の縁まで・右はモジュールの縁まで、10〜15 番ピンの引き出し以外の銅なし（両面）")
-    # USB の殻と足の下（余裕込み）: 両面とも GND 以外の銅なし。ベタは GND なら可
-    tip = min(mm(p.GetPosition().y) for p in u1.Pads()) - SHELL_TIP
-    boxes = [(-SHELL_HALF - SHELL_MARGIN, tip - SHELL_MARGIN, SHELL_HALF + SHELL_MARGIN, tip + SHELL_LONG + SHELL_MARGIN)]
-    for side in (-1, 1):
-        for fy, length in zip(FOOT_Y, FOOT_LONG):
-            boxes.append((side * FOOT_X - FOOT_W / 2 - FOOT_MARGIN, tip + fy - length / 2 - FOOT_MARGIN,
-                          side * FOOT_X + FOOT_W / 2 + FOOT_MARGIN, tip + fy + length / 2 + FOOT_MARGIN))
-    areas = [pcbnew.SHAPE_RECT(pcbnew.VECTOR2I(pcbnew.FromMM(x0 + a), pcbnew.FromMM(c)),
-                               pcbnew.FromMM(d - a), pcbnew.FromMM(e - c)) for a, c, d, e in boxes]
-    bad = []
-    for n, area in enumerate(areas):
-        for layer in (F, B):
-            for t in b.GetTracks():
-                if t.GetNetname() != "GND" and t.IsOnLayer(layer) and t.GetEffectiveShape(layer).Collide(area, 0):
-                    bad.append((n, b.GetLayerName(layer), "ビア" if t.GetClass() == "PCB_VIA" else "線", t.GetNetname()))
-            for fp in b.GetFootprints():
-                for p in fp.Pads():
-                    if p.GetNetname() != "GND" and p.IsOnLayer(layer) and p.GetEffectiveShape(layer).Collide(area, 0):
-                        bad.append((n, b.GetLayerName(layer), f"{fp.GetReference()}-{p.GetNumber()}", p.GetNetname()))
-            for z in fills:
-                if z.IsOnLayer(layer) and z.GetNetname() != "GND" and z.GetFilledPolysList(layer).Collide(area, 0):
-                    bad.append((n, b.GetLayerName(layer), "ベタ", z.GetNetname()))
-    report(sorted(set(bad)), "USB の殻の下 (8.94 x 6.5) と足 4 本の下（余裕 0.3 / 0.2 込み）に、両面とも GND 以外の銅（線・ビア・ベタ・パッド）なし")
     inner = zone(-6.2, 6.2)
     near = {}
     for t in b.GetTracks():
