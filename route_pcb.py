@@ -7,7 +7,7 @@ Used by gen_pcb_roba.py; the placement is final before anything here runs.
   stitching vias -> DRC with schematic parity; again with another net order until all passes
 
 All constraints are rules, no track is placed by hand: the areas around the case holes and
-the antenna and under the module (no vias) are rule areas on the board, the outline becomes a
+the antenna, the USB shell with its feet (no tracks or vias of any net; the GND pour may stay) and under the module (no vias) are rule areas on the board, the outline becomes a
 wall in the DSN, and the widths are net classes (setup_design_rules, export_dsn, RULES).
 
 The passing tracks are saved in roba_supermini.tracks.csv with a fingerprint of the DSN.

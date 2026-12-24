@@ -10,7 +10,7 @@ JST PH の足型、回路図のネットリスト、下に書いた部品の寸�
   4. 電池: 両面とも、挿し口を同じ向きに見たとき ＋ が旧基板と同じ側か。電源スイッチのパッド・端子・レバー
   5. マイコン: 両手とも部品面が上で、基板にじかに付ける。各面のパッドが番号・位置・ネットともモジュールの穴に合うか、
      穴の輪を受けて外へ出ているか、モジュールの下にむき出しの銅とビアがないか、全面が基板に載るか、
-     USB のプラグが奥まで入るか、キャップ・RSW1・C1・J2 に当たらないか。J2 のケーブルの出口
+     USB のプラグが奥まで入るか、USB の殻と足の下に GND 以外の銅がないか、キャップ・RSW1・C1・J2 に当たらないか。J2 のケーブルの出口
   6. センサ・コンデンサ・リセット・アンテナ・線幅・文字・長穴
   7. 部品どうしの当たり: 左右それぞれ、上の面と下の面で、一番せまいすき間
   8. 後付けの MOSFET（Q1・R1・JP1、全部 B 面）: 足型の向き、つなぎ方、
@@ -72,6 +72,12 @@ J2_ROOM, CABLE = 0.5, 8.0                # J2 からモジュールの外形ま�
 PLUG_HALF, PLUG_THICK, PLUG_LONG = 12.35 / 2, 6.5, 35
 SHELL_HIGH = 3.2                         # USB の金属の高さ。モジュールの基板の上に載る
 PAD2_TRIM = 0.2                          # SW21 のパッド 2 の外側の端を短くした分（gen_pcb_roba.py と同じ）
+# USB-C の金属の殻（GND）は底がモジュールの裏と面一で、基板に触れる。殻と足 4 本のはんだも裏に出る。
+# 図面 918-418K2024S40000（LCSC C168688）、足と殻の先は github.com/sasodoma/nRF52840-ProMicro の写真と一致。
+# 中心線からの x、25・26 番の穴の列から外へ SHELL_TIP の所が殻の先。足の y は先から
+SHELL_HALF, SHELL_LONG, SHELL_TIP = 4.47, 6.5, 2.01
+FOOT_X, FOOT_Y, FOOT_W, FOOT_LONG = 5.54, (2.09, 6.09), 1.2, (2.4, 2.0)
+SHELL_MARGIN, FOOT_MARGIN = 0.3, 0.2
 CUT_TOL, PLACE_PLAY = 0.2, 0.15          # 外形の公差（JLCPCB ± 0.2）、モジュールを手で置くときのずれ
 
 
@@ -980,6 +986,29 @@ def main():
     escape = {p.GetNetname() for p in u1.Pads() if p.GetNumber() in ("10", "11", "12", "15") and p.GetNetname()}
     report(sorted({t.GetNetname() for t in items} - escape) + poured,
            "同じ高さで左は基板の縁まで・右はモジュールの縁まで、10〜15 番ピンの引き出し以外の銅なし（両面）")
+    # USB の殻と足の下（余裕込み）: 両面とも GND 以外の銅なし。ベタは GND なら可
+    tip = min(mm(p.GetPosition().y) for p in u1.Pads()) - SHELL_TIP
+    boxes = [(-SHELL_HALF - SHELL_MARGIN, tip - SHELL_MARGIN, SHELL_HALF + SHELL_MARGIN, tip + SHELL_LONG + SHELL_MARGIN)]
+    for side in (-1, 1):
+        for fy, length in zip(FOOT_Y, FOOT_LONG):
+            boxes.append((side * FOOT_X - FOOT_W / 2 - FOOT_MARGIN, tip + fy - length / 2 - FOOT_MARGIN,
+                          side * FOOT_X + FOOT_W / 2 + FOOT_MARGIN, tip + fy + length / 2 + FOOT_MARGIN))
+    areas = [pcbnew.SHAPE_RECT(pcbnew.VECTOR2I(pcbnew.FromMM(x0 + a), pcbnew.FromMM(c)),
+                               pcbnew.FromMM(d - a), pcbnew.FromMM(e - c)) for a, c, d, e in boxes]
+    bad = []
+    for n, area in enumerate(areas):
+        for layer in (F, B):
+            for t in b.GetTracks():
+                if t.GetNetname() != "GND" and t.IsOnLayer(layer) and t.GetEffectiveShape(layer).Collide(area, 0):
+                    bad.append((n, b.GetLayerName(layer), "ビア" if t.GetClass() == "PCB_VIA" else "線", t.GetNetname()))
+            for fp in b.GetFootprints():
+                for p in fp.Pads():
+                    if p.GetNetname() != "GND" and p.IsOnLayer(layer) and p.GetEffectiveShape(layer).Collide(area, 0):
+                        bad.append((n, b.GetLayerName(layer), f"{fp.GetReference()}-{p.GetNumber()}", p.GetNetname()))
+            for z in fills:
+                if z.IsOnLayer(layer) and z.GetNetname() != "GND" and z.GetFilledPolysList(layer).Collide(area, 0):
+                    bad.append((n, b.GetLayerName(layer), "ベタ", z.GetNetname()))
+    report(sorted(set(bad)), "USB の殻の下 (8.94 x 6.5) と足 4 本の下（余裕 0.3 / 0.2 込み）に、両面とも GND 以外の銅（線・ビア・ベタ・パッド）なし")
     inner = zone(-6.2, 6.2)
     near = {}
     for t in b.GetTracks():

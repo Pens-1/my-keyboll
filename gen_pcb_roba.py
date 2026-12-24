@@ -32,7 +32,8 @@ side with the key switches, "lower" the side with the sockets.
 
 Fixed parts : SW1-20 (old key centres), D1-20, SW21, J1 (old position), H1-H6 (old
               positions, moved as little as the pads allow), U1 (MODULE_TO_CAP above the keycap
-              below it; the PCB's top edge is in line with the module's USB end), RSW1, Q1, R1,
+              below it; the PCB's top edge is in line with the module's USB end; no copper but GND under
+              the USB shell and its feet, add_shell_keepout), RSW1, Q1, R1,
               JP1 (between SW17 and the thumb keys, clear of the switch bodies)
 Free parts  : J2, C1, C2 (kept at KEEP while nothing is in the way)
 Run check_reversible.py afterwards for an independent check of both hands.
@@ -80,6 +81,19 @@ SM_ROW_TO_PCB = 1.28
 SM_PIN1_Y = -SM_PIN_PITCH * 11 / 2.0
 SM_TOP = SM_PIN1_Y - SM_PIN1_TO_PCB          # also the PCB's top edge
 SM_BOTTOM = -SM_PIN1_Y + SM_PIN12_TO_PCB
+# USB-C socket: it sinks 1.6 mm into the module's board, so the bottom of its metal shell (GND)
+# is level with the module's underside and touches our board. The 4 solder feet of the shell
+# show on the underside too. From the drawing 918-418K2024S40000 (LCSC C168688); the feet and
+# the shell's tip agree with the photos in github.com/sasodoma/nRF52840-ProMicro.
+# All from the module's centre line (x) and from the tip of the shell (y, towards the module).
+SM_SHELL_HALF = 4.47          # half width of the shell
+SM_SHELL_LONG = 6.5           # length of the shell from its tip
+SM_SHELL_TIP = 2.01           # tip beyond the first row of holes (pads 25 and 26), outwards
+SM_FOOT_X = 5.54              # centre of the feet from the centre line
+SM_FOOT_Y = (2.09, 6.09)      # centres of the feet, from the tip
+SM_FOOT_W = 1.2               # width of the solder on the underside
+SM_FOOT_LONG = (2.4, 2.0)     # length of that solder
+SM_SHELL_MARGIN, SM_FOOT_MARGIN = 0.3, 0.2
 MODULE_TO_CAP = 1.02          # from the module's end to the keycap of SW16 below it
 # SMD pads under the holes of the module (1.0 mm, ring about 1.6 mm): solder flows through the
 # hole onto the pad, and the pad sticks out beside the module for the iron. PAD_WIDTH leaves
@@ -596,6 +610,22 @@ def add_antenna_keepout(board, x, y):
                                     ((B,), True, rect(inner, below, 11.5, bar)),
                                     ((B,), True, rect(left, below, -inner, end))):
         add_keepout(board, "antenna", place(area, x, y, 0), no_tracks, layers=layers)
+
+
+def add_shell_keepout(board, x, y):
+    """No track, via or other net's copper under the USB-C shell and its four feet (x, y = module
+    centre), on both layers and the same on both, so the turned-over board is the same. The GND
+    pour may stay: the shell is GND too. Over the board's top edge it does not matter."""
+    tip = SM_PIN1_Y - SM_PIN_PITCH - SM_SHELL_TIP
+    m = SM_SHELL_MARGIN
+    areas = [rect(-SM_SHELL_HALF - m, tip - m, SM_SHELL_HALF + m, tip + SM_SHELL_LONG + m)]
+    for side in (-1, 1):
+        for fy, length in zip(SM_FOOT_Y, SM_FOOT_LONG):
+            c, f = side * SM_FOOT_X, SM_FOOT_MARGIN
+            areas.append(rect(c - SM_FOOT_W / 2 - f, tip + fy - length / 2 - f,
+                              c + SM_FOOT_W / 2 + f, tip + fy + length / 2 + f))
+    for area in areas:
+        add_keepout(board, "usb shell", place(area, x, y, 0), no_tracks=True, no_pour=False)
 
 
 def add_keepout(board, name, area, no_tracks=True, no_pour=True, layers=route_pcb.COPPER):
@@ -1208,6 +1238,7 @@ def generate_pcb(mode):
         raise SystemExit("U1 collides with a keycap")
     print(f"  U1 at ({ux}, {uy}), top edge of the board at y={uy + SM_TOP:.3f}")
     add_antenna_keepout(board, ux, uy)
+    add_shell_keepout(board, ux, uy)
     # The module lies on the PCB, and its underside has bare pads: no vias there
     add_keepout(board, "module", u1_area, no_tracks=False, no_pour=False)
     fixed.append(put("RSW1", *RESET[0]))
