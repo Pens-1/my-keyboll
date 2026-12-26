@@ -23,7 +23,8 @@ side with the key switches, "lower" the side with the sockets.
           its own set of SMD pads on each side, the one on B mirrored in x. Under the two bare
           charge current pads of the module no copper on that side (CHARGE_PADS_*,
           the pour further away: CHARGE_POUR_*)
-  J2      on the lower side: pads on both sides, + and - swapped in x
+  J2      on the lower side: pads on both sides, 1 and 2 swapped in x. Seen from the side it sits
+          on, opening up, + (contact 1) is on the right; on the old board it was on the left
   SW21    on the lower side: pads on both sides, lever over the same board edge
   RSW1    through-hole, can be fitted from either side
   C1, C2  always on B, so clear of the key switches there too
@@ -392,22 +393,24 @@ def supermini_footprint():
 def battery_footprint():
     """JST S2B-PH-SM4-TB on either side, opening towards -y.
 
-    Seen from the side it sits on, contact 1 is always on the left, so 1 and 2 are
-    swapped in x between F and B. Contact 1 = battery +, as on the old board.
+    The pads have JST's contact numbers, as KiCad's JST_PH_S2B-PH-SM4-TB (turned by 180 degrees
+    here): seen from the side it sits on, opening up, contact 1 is on the right, so 1 and 2 are
+    swapped in x between F and B. Contact 1 = battery +, as on the plugs of batteries on sale
+    (PHR, red wire in 1). The old board had + on the left: its batteries do not fit here.
     """
     fp = new_footprint("JST_S2B-PH-SM4-TB_reversible", smd=True)
     for s, layers, silk, fab in ((1, FRONT, pcbnew.F_SilkS, pcbnew.F_Fab),
                                  (-1, BACK, pcbnew.B_SilkS, pcbnew.B_Fab)):
-        add_smd(fp, "1", -s, 0, 1.0, 3.5, layers)
-        add_smd(fp, "2", s, 0, 1.0, 3.5, layers)
+        add_smd(fp, "1", s, 0, 1.0, 3.5, layers)
+        add_smd(fp, "2", -s, 0, 1.0, 3.5, layers)
         for x in (-3.35, 3.35):
             add_smd(fp, "", x, -5.75, 1.5, 3.4, layers)
         add_rect(fp, fab, -3.95, -7.25, 3.95, 0.35, 0.1)
         add_line(fp, silk, -2.3, -7.25, 2.3, -7.25)
         for x in (-3.95, 3.95):
             add_line(fp, silk, x, -3.7, x, 0.35)
-        add_text(fp, "+", -s * 2.5, 1.3, (silk,), 1.2)
-        add_text(fp, "-", s * 2.5, 1.3, (silk,), 1.2)
+        add_text(fp, "+", s * 2.5, 1.3, (silk,), 1.2)
+        add_text(fp, "-", -s * 2.5, 1.3, (silk,), 1.2)
     return fp
 
 

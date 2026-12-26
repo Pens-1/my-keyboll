@@ -8,7 +8,8 @@ JST PH の足型、回路図のネットリスト、下に書いた部品の寸�
   2. ソケット: 穴とパッドが、ソケット側から見て marbastlib の足型に合うか。ソケットの端子がパッド 1 に全部載るか
      （SW1 の F 面だけは、U1 から離すためにパッドの外側の端が SW1_TRIM 短い）
   3. ダイオード: 両面とも パッド 1 = カソード = ROW、印の向き
-  4. 電池: 両面とも、挿し口を同じ向きに見たとき ＋ が旧基板と同じ側か。電源スイッチのパッド・端子・レバー
+  4. 電池: 両面とも、付ける面から見て挿し口を上にしたとき、パッド 1（JST の 1 番 = ＋）が KiCad の JST PH の足型と
+     同じ側か（旧基板とは逆になる）。パッドの番号・ネット・＋ と − の印。電源スイッチのパッド・端子・レバー
   5. マイコン: 両手とも部品面が上で、基板にじかに付ける。各面のパッドが番号・位置・ネットともモジュールの穴に合うか、
      穴の輪を受けて外へ出ているか、ほかの部品のパッドから U1_OTHERS 以上離れているか、モジュールの下にむき出しの銅とビアがないか、
      モジュールの裏の充電電流用パッド（R7）の下に、その面の銅が塗膜の下も含めて何もないか、全面が基板に載るか、
@@ -1000,30 +1001,37 @@ def main():
     # ---- 4. 電池
     print("== 4. 電池と電源スイッチ")
 
-    def plus_side(pads, sx, plus):
-        """付ける面から見て挿し口（補強パッドの側）を上にしたとき、＋ が左なら -1、右なら +1"""
+    def side_of(pads, sx, wanted):
+        """付ける面から見て挿し口（補強パッドの側）を上にしたとき、wanted に合う信号パッドが左なら -1、右なら +1"""
         pt = lambda p: (sx * mm(p.GetPosition().x), mm(p.GetPosition().y))
         con = [p for p in pads if mm(max(p.GetSize().x, p.GetSize().y)) == 3.5]
         tab = [p for p in pads if p not in con]
         cx, cy = (sum(pt(p)[i] for p in con) / 2 for i in (0, 1))
         ux, uy = (sum(pt(p)[i] for p in tab) / 2 - (cx, cy)[i] for i in (0, 1))
-        px, py = pt(next(p for p in con if p.GetNetname() == plus))
+        px, py = pt(next(p for p in con if wanted(p)))
         right = (-uy, ux)                       # 上向き (ux, uy) に対する右（y 下）
         return math.copysign(1, (px - cx) * right[0] + (py - cy) * right[1])
-    want = plus_side(list(old["右"].FindFootprintByReference("BT1").Pads()), -1, "Bat")   # 旧は B 面
+    # 市販の電池（PHR のプラグ、1 番 = 赤 = ＋）に合わせる。JST の 1 番の側は KiCad の足型（F 面）から
+    jst = pcbnew.FootprintLoad(f"{KICAD_FP}/Connector_JST.pretty", "JST_PH_S2B-PH-SM4-TB_1x02-1MP_P2.00mm_Horizontal")
+    want = side_of(list(jst.Pads()), 1, lambda p: p.GetNumber() == "1")
+    was = side_of(list(old["右"].FindFootprintByReference("BT1").Pads()), -1, lambda p: p.GetNetname() == "Bat")   # 旧は B 面
+    name = {-1: "左", 1: "右"}
     for view in views:
-        pads = [p for p in part["J2"].Pads() if p.IsOnLayer(view.lower)]
-        got = plus_side(pads, -view.sx, "/BATT")          # 下の面を、その面の側から見る
-        silk = [t for t in part["J2"].GraphicalItems() if t.GetClass() == "PCB_TEXT"
-                and t.GetLayer() == view.lower_silk and t.GetText() == "+"]
-        plus = next(p for p in pads if p.GetNetname() == "/BATT")
-        minus = next(p for p in pads if p.GetNetname() == "GND")
-        neg = [t for t in part["J2"].GraphicalItems() if t.GetClass() == "PCB_TEXT"
-               and t.GetLayer() == view.lower_silk and t.GetText() == "-"]
-        d = [(silk[0].GetPosition() - p.GetPosition()).EuclideanNorm() for p in (plus, minus)]
-        e = [(neg[0].GetPosition() - p.GetPosition()).EuclideanNorm() for p in (plus, minus)]
-        check(got == want and d[0] < d[1] and e[1] < e[0],
-              f"{view.hand}手: ＋ は挿し口を上にして{'左' if got < 0 else '右'}（旧基板も{'左' if want < 0 else '右'}）、＋ と − の印も合う")
+        j2 = part["J2"]
+        pads = [p for p in j2.Pads() if p.IsOnLayer(view.lower)]
+        one = side_of(pads, -view.sx, lambda p: p.GetNumber() == "1")          # 下の面を、その面の側から見る
+        plus = side_of(pads, -view.sx, lambda p: p.GetNetname() == "/BATT")
+        check(one == want, f"{view.hand}手: 挿し口を上にして、パッド 1 は{name[one]}（KiCad の JST PH の足型の 1 番は{name[want]}）")
+        check(plus == want and plus == -was,
+              f"{view.hand}手: 挿し口を上にして、＋（BATT）は{name[plus]}（JST の 1 番は{name[want]}、旧基板の ＋ は{name[was]}。旧基板とは逆になる）")
+        nets = sorted((p.GetNumber(), p.GetNetname()) for p in pads if p.GetNumber())
+        check(nets == [("1", "/BATT"), ("2", "GND")] == [(n, N[("J2", n)][0]) for n in "12"],
+              f"{view.hand}手: パッド 1 = BATT、2 = GND（回路図も同じ。{nets}）")
+        signs = {t.GetText(): t.GetPosition() for t in j2.GraphicalItems()
+                 if t.GetClass() == "PCB_TEXT" and t.GetLayer() == view.lower_silk and t.GetText() in ("+", "-")}
+        beside = {sign: min((p for p in pads if p.GetNumber()), key=lambda p: (p.GetPosition() - pos).EuclideanNorm()).GetNumber()
+                  for sign, pos in signs.items()}
+        check(beside == {"+": "1", "-": "2"}, f"{view.hand}手: 「+」の印はパッド 1、「-」はパッド 2 の横（{beside}）")
     # 電源スイッチ: 付ける面から見た KiCad の足型を、レバーが基板の左の縁（F から見て -x）を向くように置く
     msk = pcbnew.FootprintLoad(f"{KICAD_FP}/Button_Switch_SMD.pretty", "SW_SPDT_Shouhan_MSK12C02")
     sw21 = part["SW21"]
